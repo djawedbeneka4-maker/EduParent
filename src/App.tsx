@@ -126,48 +126,57 @@ function AppShell() {
   );
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      void (async () => {
-        if (!firebaseUser) {
-          setUnverifiedUser(null);
-          setProfile(null);
-          setOnboardingCompleted(false);
-          setGeneratedCode(null);
-          setSubmittedLink(null);
-          setSessions([]);
-          setLinks([]);
-          setAuthReady(true);
-          return;
-        }
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      (firebaseUser) => {
+        void (async () => {
+          try {
+            if (!firebaseUser) {
+              setUnverifiedUser(null);
+              setProfile(null);
+              setOnboardingCompleted(false);
+              setGeneratedCode(null);
+              setSubmittedLink(null);
+              setSessions([]);
+              setLinks([]);
+              return;
+            }
 
-        const providerIds = firebaseUser.providerData.map((p) => p.providerId);
-        const supportedProvider = getSupportedAuthProvider(providerIds);
+            const providerIds = firebaseUser.providerData.map((p) => p.providerId);
+            const supportedProvider = getSupportedAuthProvider(providerIds);
 
-        if (!supportedProvider) {
-          await signOut(auth);
-          setUnverifiedUser(null);
-          setProfile(null);
-          setSessions([]);
-          setAuthError(formatAuthErrorArabic('unsupported-provider'));
-          setAuthReady(true);
-          return;
-        }
+            if (!supportedProvider) {
+              await signOut(auth);
+              setUnverifiedUser(null);
+              setProfile(null);
+              setSessions([]);
+              setAuthError(formatAuthErrorArabic('unsupported-provider'));
+              return;
+            }
 
-        if (!isAllowedAuthUser(providerIds, firebaseUser.emailVerified)) {
-          setProfile(null);
-          setSessions([]);
-          setUnverifiedUser(firebaseUser);
-          setAuthReady(true);
-          return;
-        }
+            if (!isAllowedAuthUser(providerIds, firebaseUser.emailVerified)) {
+              setProfile(null);
+              setSessions([]);
+              setUnverifiedUser(firebaseUser);
+              return;
+            }
 
-        const recordSession = pendingFreshLoginRef.current;
-        pendingFreshLoginRef.current = false;
+            const recordSession = pendingFreshLoginRef.current;
+            pendingFreshLoginRef.current = false;
 
-        await hydrateVerifiedUser(firebaseUser, recordSession);
+            await hydrateVerifiedUser(firebaseUser, recordSession);
+          } catch (error) {
+            setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
+          } finally {
+            setAuthReady(true);
+          }
+        })();
+      },
+      (error) => {
+        setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
         setAuthReady(true);
-      })();
-    });
+      },
+    );
 
     return unsubscribe;
   }, [hydrateVerifiedUser]);

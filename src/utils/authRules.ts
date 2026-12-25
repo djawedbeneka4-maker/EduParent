@@ -271,7 +271,7 @@ export function formatAuthErrorArabic(errorCodeOrMessage: string): string {
     return 'تسجيل الدخول بالبريد الإلكتروني وكلمة المرور غير مفعّل بعد في Firebase Console. يرجى تفعيله من إعدادات Authentication.';
   }
   if (code.includes('unauthorized-domain')) {
-    return 'نطاق هذا التطبيق غير مصرح به في إعدادات المصادقة.';
+    return 'نطاق هذا الموقع غير مصرح به في Firebase Authentication. أضف نطاق الموقع (مثل username.github.io) إلى Authorized domains.';
   }
   if (code.includes('unsupported-provider')) {
     return 'طريقة تسجيل الدخول هذه غير مدعومة.';
