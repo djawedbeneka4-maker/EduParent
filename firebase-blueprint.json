@@ -1,0 +1,497 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile (Google or verified Email/Password), role, and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified account email address.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User full display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["parent", "student"],
+          "description": "Chosen account role (parent or student).",
+          "maxLength": 16
+        },
+        "gradeLevel": {
+          "type": "string",
+          "description": "Student grade level label.",
+          "maxLength": 60
+        },
+        "sectionName": {
+          "type": "string",
+          "description": "Student section/class label.",
+          "maxLength": 40
+        },
+        "activeLinkCodeHash": {
+          "type": "string",
+          "description": "SHA-256 hash of the parent's current active link code.",
+          "maxLength": 64
+        },
+        "activeLinkCodeExpiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp of the active parent link code."
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Optional preferred display nickname.",
+          "maxLength": 60
+        },
+        "bio": {
+          "type": "string",
+          "description": "Optional short personal account note.",
+          "maxLength": 280
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL if provided.",
+          "maxLength": 500
+        },
+        "providerId": {
+          "type": "string",
+          "enum": ["google.com", "password"],
+          "description": "Primary authentication provider identifier.",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial registration."
+        },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of most recent sign-in."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "providerId",
+        "createdAt",
+        "lastLoginAt",
+        "updatedAt"
+      ]
+    },
+    "SignInSession": {
+      "title": "SignInSession",
+      "description": "Immutable record of an authenticated sign-in event.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Unique session document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "Owner user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "providerId": {
+          "type": "string",
+          "enum": ["google.com", "password"],
+          "description": "Authentication provider used for this session.",
+          "maxLength": 32
+        },
+        "deviceLabel": {
+          "type": "string",
+          "description": "Sanitized browser and platform summary.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of sign-in event."
+        }
+      },
+      "required": [
+        "sessionId",
+        "uid",
+        "providerId",
+        "deviceLabel",
+        "createdAt"
+      ]
+    },
+    "LinkCode": {
+      "title": "LinkCode",
+      "description": "Hashed parent linking code with expiration and active status (never stores plaintext code).",
+      "type": "object",
+      "properties": {
+        "codeHash": {
+          "type": "string",
+          "description": "SHA-256 hex digest of the normalized link code.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "parentUid": {
+          "type": "string",
+          "description": "Parent user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentName": {
+          "type": "string",
+          "description": "Parent display name shown when student verifies code.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this code is currently valid for new link requests."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of code creation."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp."
+        }
+      },
+      "required": [
+        "codeHash",
+        "parentUid",
+        "parentName",
+        "active",
+        "createdAt",
+        "expiresAt"
+      ]
+    },
+    "ParentStudentLink": {
+      "title": "ParentStudentLink",
+      "description": "Linking relationship and approval status between a parent and a student.",
+      "type": "object",
+      "properties": {
+        "linkId": {
+          "type": "string",
+          "description": "Deterministic link ID (${parentUid}_${studentUid}).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentUid": {
+          "type": "string",
+          "description": "Parent user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentName": {
+          "type": "string",
+          "description": "Parent display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "studentUid": {
+          "type": "string",
+          "description": "Student user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "description": "Student display name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "studentEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Student verified email.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "codeHashUsed": {
+          "type": "string",
+          "description": "SHA-256 hash of the parent link code used for this request.",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "revoked"],
+          "description": "Approval status controlled by the parent.",
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of link request."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last status change."
+        }
+      },
+      "required": [
+        "linkId",
+        "parentUid",
+        "parentName",
+        "studentUid",
+        "studentName",
+        "studentEmail",
+        "codeHashUsed",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Dynamic subject and ordered textbook lesson index.",
+      "type": "object",
+      "properties": {
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "iconKey": {
+          "type": "string",
+          "enum": [
+            "math",
+            "science",
+            "arabic",
+            "english",
+            "french",
+            "physics",
+            "islamic",
+            "civic",
+            "history",
+            "geography",
+            "informatics",
+            "philosophy"
+          ],
+          "maxLength": 24
+        },
+        "gradeLevel": {
+          "type": "string",
+          "description": "Target Algerian grade level (e.g. السنة الثانية متوسط).",
+          "maxLength": 60
+        },
+        "order": {
+          "type": "number"
+        },
+        "lessonCount": {
+          "type": "number"
+        },
+        "lessons": {
+          "type": "array",
+          "description": "Ordered list of lessons matching textbook index."
+        },
+        "sourceName": {
+          "type": "string",
+          "description": "Authoritative curriculum or textbook source name.",
+          "maxLength": 160
+        },
+        "sourceUrl": {
+          "type": "string",
+          "description": "Source reference URL.",
+          "maxLength": 300
+        },
+        "sourceYear": {
+          "type": "string",
+          "description": "Curriculum edition or academic year label.",
+          "maxLength": 80
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["verified", "partial", "unverified"],
+          "maxLength": 24
+        },
+        "curriculumVersion": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "subjectId",
+        "title",
+        "iconKey",
+        "order",
+        "lessonCount",
+        "lessons",
+        "createdBy",
+        "createdAt"
+      ]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Self-recorded student lesson comprehension state (writable only by student, read-only for approved parent).",
+      "type": "object",
+      "properties": {
+        "progressId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "unitTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "lessonId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lessonTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "reviewed": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["unset", "understood", "needs_help"],
+          "maxLength": 24
+        },
+        "exerciseTitle": {
+          "type": "string",
+          "description": "Specific exercise name or description if the difficulty is with an exercise.",
+          "maxLength": 160
+        },
+        "exerciseNumber": {
+          "type": "string",
+          "description": "Exercise number or page reference if available.",
+          "maxLength": 32
+        },
+        "studentNote": {
+          "type": "string",
+          "description": "Optional note written by the student explaining the difficulty.",
+          "maxLength": 600
+        },
+        "issueReportedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the difficulty was recorded."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "progressId",
+        "studentUid",
+        "subjectId",
+        "subjectTitle",
+        "lessonId",
+        "lessonTitle",
+        "reviewed",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private owner-isolated verified user profile document."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": {
+        "$ref": "#/entities/SignInSession"
+      },
+      "description": "Owner-only sign-in session activity log."
+    },
+    "/users/{userId}/lessonProgress/{progressId}": {
+      "schema": {
+        "$ref": "#/entities/LessonProgress"
+      },
+      "description": "Student self-recorded lesson review checkboxes; readable by approved linked parent."
+    },
+    "/linkCodes/{codeHash}": {
+      "schema": {
+        "$ref": "#/entities/LinkCode"
+      },
+      "description": "Hashed parent link codes with expiration."
+    },
+    "/parentStudentLinks/{linkId}": {
+      "schema": {
+        "$ref": "#/entities/ParentStudentLink"
+      },
+      "description": "Parent-student link requests and active links."
+    },
+    "/subjects/{subjectId}": {
+      "schema": {
+        "$ref": "#/entities/Subject"
+      },
+      "description": "Dynamic subjects and textbook-ordered lessons."
+    }
+  }
+}

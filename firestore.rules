@@ -1,0 +1,556 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCodeHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAllowedProvider() {
+      return request.auth.token.firebase.sign_in_provider in ['google.com', 'password'];
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && isAllowedProvider();
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isApprovedParentOf(studentUid) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/parentStudentLinks/$(request.auth.uid + '_' + studentUid))
+        && get(/databases/$(database)/documents/parentStudentLinks/$(request.auth.uid + '_' + studentUid)).data.status == 'approved';
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'providerId',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'gradeLevel',
+          'sectionName',
+          'activeLinkCodeHash',
+          'activeLinkCodeExpiresAt',
+          'nickname',
+          'bio',
+          'photoURL',
+          'providerId',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.email == request.auth.token.email
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && (!('role' in data) || (data.role is string && data.role in ['parent', 'student']))
+        && (!('gradeLevel' in data) || (data.gradeLevel is string && data.gradeLevel.size() <= 60))
+        && (!('sectionName' in data) || (data.sectionName is string && data.sectionName.size() <= 40))
+        && (!('activeLinkCodeHash' in data) || isValidCodeHash(data.activeLinkCodeHash))
+        && (!('activeLinkCodeExpiresAt' in data) || data.activeLinkCodeExpiresAt is timestamp)
+        && (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 60))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 280))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.providerId is string
+        && data.providerId in ['google.com', 'password']
+        && data.createdAt is timestamp
+        && data.lastLoginAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSignInSession(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'sessionId',
+          'uid',
+          'providerId',
+          'deviceLabel',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId',
+          'uid',
+          'providerId',
+          'deviceLabel',
+          'createdAt'
+        ])
+        && data.sessionId is string
+        && data.sessionId == sessionId
+        && isValidId(data.sessionId)
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.providerId is string
+        && data.providerId == request.auth.token.firebase.sign_in_provider
+        && data.deviceLabel is string
+        && data.deviceLabel.size() >= 1
+        && data.deviceLabel.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLinkCode(data, codeHash) {
+      return data.keys().hasAll([
+          'codeHash',
+          'parentUid',
+          'parentName',
+          'active',
+          'createdAt',
+          'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'codeHash',
+          'parentUid',
+          'parentName',
+          'active',
+          'createdAt',
+          'expiresAt'
+        ])
+        && isValidCodeHash(data.codeHash)
+        && data.codeHash == codeHash
+        && data.parentUid is string
+        && isValidId(data.parentUid)
+        && data.parentName is string
+        && data.parentName.size() >= 1
+        && data.parentName.size() <= 100
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
+    function isValidParentStudentLink(data, linkId) {
+      return data.keys().hasAll([
+          'linkId',
+          'parentUid',
+          'parentName',
+          'studentUid',
+          'studentName',
+          'studentEmail',
+          'codeHashUsed',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'linkId',
+          'parentUid',
+          'parentName',
+          'studentUid',
+          'studentName',
+          'studentEmail',
+          'codeHashUsed',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.linkId)
+        && data.linkId == linkId
+        && isValidId(data.parentUid)
+        && data.parentName is string
+        && data.parentName.size() >= 1
+        && data.parentName.size() <= 100
+        && isValidId(data.studentUid)
+        && data.studentUid != data.parentUid
+        && data.linkId == (data.parentUid + '_' + data.studentUid)
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 100
+        && data.studentEmail is string
+        && data.studentEmail.size() >= 3
+        && data.studentEmail.size() <= 254
+        && isValidCodeHash(data.codeHashUsed)
+        && data.status is string
+        && data.status in ['pending', 'approved', 'rejected', 'revoked']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubject(data, subjectId) {
+      return data.keys().hasAll([
+          'subjectId',
+          'title',
+          'iconKey',
+          'order',
+          'lessonCount',
+          'lessons',
+          'createdBy',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'subjectId',
+          'title',
+          'iconKey',
+          'gradeLevel',
+          'order',
+          'lessonCount',
+          'lessons',
+          'sourceName',
+          'sourceUrl',
+          'sourceYear',
+          'verificationStatus',
+          'curriculumVersion',
+          'createdBy',
+          'createdAt'
+        ])
+        && isValidId(data.subjectId)
+        && data.subjectId == subjectId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 80
+        && data.iconKey is string
+        && data.iconKey in [
+          'math',
+          'science',
+          'arabic',
+          'english',
+          'french',
+          'physics',
+          'islamic',
+          'civic',
+          'history',
+          'geography',
+          'informatics',
+          'philosophy'
+        ]
+        && (!('gradeLevel' in data) || (data.gradeLevel is string && data.gradeLevel.size() <= 60))
+        && data.order is number
+        && data.order >= 1
+        && data.order <= 100
+        && data.lessonCount is number
+        && data.lessonCount >= 0
+        && data.lessonCount <= 120
+        && data.lessons is list
+        && data.lessons.size() <= 120
+        && (data.lessons.size() == 0 || data.lessons[0] is map)
+        && (!('sourceName' in data) || (data.sourceName is string && data.sourceName.size() <= 160))
+        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 300))
+        && (!('sourceYear' in data) || (data.sourceYear is string && data.sourceYear.size() <= 80))
+        && (!('verificationStatus' in data) || (data.verificationStatus is string && data.verificationStatus in ['verified', 'partial', 'unverified']))
+        && (!('curriculumVersion' in data) || (data.curriculumVersion is number && data.curriculumVersion >= 1 && data.curriculumVersion <= 100))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLessonProgress(data, userId, progressId) {
+      return data.keys().hasAll([
+          'progressId',
+          'studentUid',
+          'subjectId',
+          'subjectTitle',
+          'lessonId',
+          'lessonTitle',
+          'reviewed',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'progressId',
+          'studentUid',
+          'subjectId',
+          'subjectTitle',
+          'unitTitle',
+          'lessonId',
+          'lessonTitle',
+          'reviewed',
+          'status',
+          'exerciseTitle',
+          'exerciseNumber',
+          'studentNote',
+          'issueReportedAt',
+          'updatedAt'
+        ])
+        && isValidId(data.progressId)
+        && data.progressId == progressId
+        && isValidId(data.studentUid)
+        && data.studentUid == userId
+        && isValidId(data.subjectId)
+        && data.subjectTitle is string
+        && data.subjectTitle.size() >= 1
+        && data.subjectTitle.size() <= 80
+        && (!('unitTitle' in data) || (data.unitTitle is string && data.unitTitle.size() <= 140))
+        && isValidId(data.lessonId)
+        && data.lessonTitle is string
+        && data.lessonTitle.size() >= 1
+        && data.lessonTitle.size() <= 140
+        && data.reviewed is bool
+        && (!('status' in data) || (data.status is string && data.status in ['unset', 'understood', 'needs_help']))
+        && (!('exerciseTitle' in data) || (data.exerciseTitle is string && data.exerciseTitle.size() <= 160))
+        && (!('exerciseNumber' in data) || (data.exerciseNumber is string && data.exerciseNumber.size() <= 32))
+        && (!('studentNote' in data) || (data.studentNote is string && data.studentNote.size() <= 600))
+        && (!('issueReportedAt' in data) || data.issueReportedAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().providerId == request.auth.token.firebase.sign_in_provider
+        && !('role' in incoming())
+        && !('activeLinkCodeHash' in incoming())
+        && !('activeLinkCodeExpiresAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().lastLoginAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().providerId == existing().providerId
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'lastLoginAt', 'updatedAt'])
+            && incoming().lastLoginAt == request.time
+          )
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'bio', 'gradeLevel', 'sectionName', 'updatedAt'])
+            && incoming().lastLoginAt == existing().lastLoginAt
+          )
+          || (
+            !('role' in existing())
+            && 'role' in incoming()
+            && incoming().lastLoginAt == existing().lastLoginAt
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+              || (
+                incoming().role == 'student'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'gradeLevel', 'updatedAt'])
+              )
+              || (
+                incoming().role == 'parent'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'activeLinkCodeHash', 'activeLinkCodeExpiresAt', 'updatedAt'])
+              )
+            )
+          )
+          || (
+            'role' in existing()
+            && existing().role == 'parent'
+            && incoming().role == 'parent'
+            && incoming().lastLoginAt == existing().lastLoginAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activeLinkCodeHash', 'activeLinkCodeExpiresAt', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      match /sessions/{sessionId} {
+        allow get: if isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId);
+
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.uid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId)
+          && isValidSignInSession(incoming(), userId, sessionId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+
+        allow delete: if isValidId(userId)
+          && isValidId(sessionId)
+          && isOwner(userId);
+      }
+
+      match /meta/{metaId} {
+        allow get: if isValidId(userId) && isValidId(metaId) && isOwner(userId);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isValidId(metaId)
+          && isOwner(userId)
+          && incoming().keys().hasAll(['seeded', 'createdAt'])
+          && incoming().keys().hasOnly(['seeded', 'createdAt'])
+          && incoming().seeded is bool
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /lessonProgress/{progressId} {
+        // Student owns and can read/write; approved parent can read ONLY (never write!)
+        allow get: if isValidId(userId)
+          && isValidId(progressId)
+          && (isOwner(userId) || isApprovedParentOf(userId));
+
+        allow list: if isValidId(userId)
+          && resource.data.studentUid == userId
+          && (isOwner(userId) || isApprovedParentOf(userId));
+
+        allow create: if isValidId(userId)
+          && isValidId(progressId)
+          && isOwner(userId)
+          && isValidLessonProgress(incoming(), userId, progressId)
+          && (!('issueReportedAt' in incoming()) || incoming().issueReportedAt == request.time)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId)
+          && isValidId(progressId)
+          && isOwner(userId)
+          && isValidLessonProgress(incoming(), userId, progressId)
+          && incoming().progressId == existing().progressId
+          && incoming().studentUid == existing().studentUid
+          && incoming().subjectId == existing().subjectId
+          && incoming().lessonId == existing().lessonId
+          && (!('issueReportedAt' in incoming()) || incoming().issueReportedAt == request.time || ('issueReportedAt' in existing() && incoming().issueReportedAt == existing().issueReportedAt))
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'reviewed',
+            'status',
+            'subjectTitle',
+            'unitTitle',
+            'lessonTitle',
+            'exerciseTitle',
+            'exerciseNumber',
+            'studentNote',
+            'issueReportedAt',
+            'updatedAt'
+          ]);
+
+        allow delete: if false;
+      }
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.order >= 1;
+
+      allow create: if isValidId(subjectId)
+        && isVerifiedUser()
+        && isValidSubject(incoming(), subjectId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isValidId(subjectId)
+        && isVerifiedUser()
+        && existing().createdBy == request.auth.uid
+        && isValidSubject(incoming(), subjectId)
+        && incoming().subjectId == existing().subjectId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt;
+
+      allow delete: if false;
+    }
+
+    match /linkCodes/{codeHash} {
+      allow get: if isVerifiedUser() && isValidCodeHash(codeHash);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidCodeHash(codeHash)
+        && isValidLinkCode(incoming(), codeHash)
+        && incoming().parentUid == request.auth.uid
+        && incoming().active == true
+        && incoming().createdAt == request.time
+        && incoming().expiresAt > request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidCodeHash(codeHash)
+        && existing().parentUid == request.auth.uid
+        && isValidLinkCode(incoming(), codeHash)
+        && incoming().codeHash == existing().codeHash
+        && incoming().parentUid == existing().parentUid
+        && incoming().parentName == existing().parentName
+        && incoming().createdAt == existing().createdAt
+        && incoming().expiresAt == existing().expiresAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active']);
+
+      allow delete: if isVerifiedUser()
+        && isValidCodeHash(codeHash)
+        && existing().parentUid == request.auth.uid;
+    }
+
+    match /parentStudentLinks/{linkId} {
+      allow get: if isVerifiedUser()
+        && isValidId(linkId)
+        && (existing().parentUid == request.auth.uid || existing().studentUid == request.auth.uid);
+
+      allow list: if isVerifiedUser()
+        && (resource.data.parentUid == request.auth.uid || resource.data.studentUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(linkId)
+        && isValidParentStudentLink(incoming(), linkId)
+        && incoming().studentUid == request.auth.uid
+        && incoming().studentEmail == request.auth.token.email
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/linkCodes/$(incoming().codeHashUsed))
+        && get(/databases/$(database)/documents/linkCodes/$(incoming().codeHashUsed)).data.parentUid == incoming().parentUid
+        && get(/databases/$(database)/documents/linkCodes/$(incoming().codeHashUsed)).data.active == true
+        && get(/databases/$(database)/documents/linkCodes/$(incoming().codeHashUsed)).data.expiresAt > request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(linkId)
+        && existing().parentUid == request.auth.uid
+        && isValidParentStudentLink(incoming(), linkId)
+        && incoming().linkId == existing().linkId
+        && incoming().parentUid == existing().parentUid
+        && incoming().parentName == existing().parentName
+        && incoming().studentUid == existing().studentUid
+        && incoming().studentName == existing().studentName
+        && incoming().studentEmail == existing().studentEmail
+        && incoming().codeHashUsed == existing().codeHashUsed
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          (existing().status == 'pending' && incoming().status in ['approved', 'rejected'])
+          || (existing().status == 'approved' && incoming().status == 'revoked')
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(linkId)
+        && existing().studentUid == request.auth.uid
+        && existing().status in ['rejected', 'revoked'];
+    }
+  }
+}
