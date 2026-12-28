@@ -7,7 +7,7 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   const rootDir = import.meta.dirname;
   return {
-    base: './',
+    base: process.env.VERCEL ? '/' : './',
     plugins: [
       react(),
       tailwindcss(),
