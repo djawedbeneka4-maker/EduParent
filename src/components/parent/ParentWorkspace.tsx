@@ -1,23 +1,25 @@
 import { useEffect, useState } from 'react';
 import { HelpCircle, Home, MessageSquare, User } from 'lucide-react';
 import type { ThemeMode } from '../../hooks/useTheme';
+import type { NotificationRecord } from '../../services/communicationService';
 import type { GeneratedLinkCodeResult, ParentStudentLink } from '../../services/linkService';
 import { loadOrSeedSubjects, subscribeStudentLessonProgress } from '../../services/studyService';
 import type { SignInSession, UserProfile } from '../../services/userService';
+import type { LessonProgressRecord, SubjectItem } from '../../utils/curriculum';
+import { getDefaultSubjectsForGrade } from '../../utils/curriculumCatalog';
 import {
-  ALGERIA_2AM_GRADE_LEVEL,
-  type LessonProgressRecord,
-  type SubjectItem,
-} from '../../utils/curriculum';
-import {
-  detectGradeLevelFromProgressRecords,
-  getDefaultSubjectsForGrade,
-} from '../../utils/curriculumCatalog';
+  getApprovedLinkedStudents,
+  resolveLinkedStudentForParent,
+  resolveLinkedStudentGradeLevel,
+  resolveNextSelectedStudentUid,
+  shouldParentLoadCurriculum,
+} from '../../utils/parentCurriculum';
 import { AccountPortal } from '../AccountPortal';
-import { ThemeToggleButton } from '../ThemeToggleButton';
-import { EduParentLogo } from '../student/EduIcons';
+import { ChatPanel } from '../shared/ChatPanel';
+import { HelpRequestsPanel } from '../shared/HelpRequestsPanel';
 import { StudentDashboard } from '../student/StudentDashboard';
 import { SubjectLessonsView } from '../student/SubjectLessonsView';
+import { ParentUnlinkedState } from './ParentUnlinkedState';
 
 type ParentBottomTab = 'home' | 'chats' | 'help' | 'account';
 
@@ -31,6 +33,9 @@ interface ParentWorkspaceProps {
   links: ParentStudentLink[];
   linksLoading: boolean;
   linksError: string | null;
+  notifications?: NotificationRecord[];
+  onMarkNotificationRead?: (id: string) => void;
+  onMarkAllNotificationsRead?: () => void;
   activeGeneratedCode: GeneratedLinkCodeResult | null;
   onGenerateNewParentCode: () => Promise<void>;
   onSubmitStudentCode: (rawCode: string) => Promise<void>;
@@ -43,35 +48,80 @@ interface ParentWorkspaceProps {
 }
 
 export function ParentWorkspace(props: ParentWorkspaceProps) {
-  const { profile, links, theme, onToggleTheme } = props;
-  const approvedStudents = links.filter((l) => l.status === 'approved');
+  const {
+    profile,
+    links,
+    linksLoading,
+    notifications = [],
+    onMarkNotificationRead,
+    onMarkAllNotificationsRead,
+    theme,
+    onToggleTheme,
+  } = props;
+  const approvedStudents = getApprovedLinkedStudents(links);
+  const pendingCount = links.filter((l) => l.status === 'pending').length;
 
   const [activeTab, setActiveTab] = useState<ParentBottomTab>('home');
   const [activeSubjectId, setActiveSubjectId] = useState<string | null>(null);
+  const [focusedHelpRequestId, setFocusedHelpRequestId] = useState<string | null>(null);
   const [selectedStudentUid, setSelectedStudentUid] = useState<string | null>(
     approvedStudents[0]?.studentUid ?? null,
   );
-  const [activeGradeLevel, setActiveGradeLevel] = useState<string>(ALGERIA_2AM_GRADE_LEVEL);
-  const [manualGradeSelected, setManualGradeSelected] = useState(false);
 
-  const [subjects, setSubjects] = useState<SubjectItem[]>(() =>
-    getDefaultSubjectsForGrade(ALGERIA_2AM_GRADE_LEVEL),
-  );
-  const [subjectsLoading, setSubjectsLoading] = useState(true);
+  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [subjectsLoading, setSubjectsLoading] = useState(false);
   const [progressById, setProgressById] = useState<Record<string, LessonProgressRecord>>({});
 
   useEffect(() => {
-    if (approvedStudents.length === 0) {
-      setSelectedStudentUid(null);
-      return;
-    }
-    if (!selectedStudentUid || !approvedStudents.some((s) => s.studentUid === selectedStudentUid)) {
-      setSelectedStudentUid(approvedStudents[0].studentUid);
-      setManualGradeSelected(false);
+    const nextUid = resolveNextSelectedStudentUid(approvedStudents, selectedStudentUid);
+    if (nextUid !== selectedStudentUid) {
+      setSelectedStudentUid(nextUid);
+      setActiveSubjectId(null);
+      setProgressById({});
     }
   }, [approvedStudents, selectedStudentUid]);
 
+  const activeStudent = resolveLinkedStudentForParent(approvedStudents, selectedStudentUid);
+  const hasLinkedStudent = shouldParentLoadCurriculum(activeStudent);
+  const activeGradeLevel = resolveLinkedStudentGradeLevel({
+    activeStudent,
+    progressRecords: Object.values(progressById),
+  });
+
   useEffect(() => {
+    if (!hasLinkedStudent || !activeStudent) {
+      setProgressById({});
+      return;
+    }
+
+    let active = true;
+    setProgressById({});
+    const unsubscribe = subscribeStudentLessonProgress(
+      activeStudent.studentUid,
+      (map) => {
+        if (active) {
+          setProgressById(map);
+        }
+      },
+      (err) => {
+        console.error('Student progress listener error:', err);
+      },
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [hasLinkedStudent, activeStudent?.studentUid]);
+
+  useEffect(() => {
+    if (!hasLinkedStudent || !activeGradeLevel) {
+      setSubjects([]);
+      setSubjectsLoading(false);
+      setActiveSubjectId(null);
+      return;
+    }
+
     let active = true;
     setSubjectsLoading(true);
     setSubjects(getDefaultSubjectsForGrade(activeGradeLevel));
@@ -94,45 +144,26 @@ export function ParentWorkspace(props: ParentWorkspaceProps) {
     return () => {
       active = false;
     };
-  }, [profile.uid, activeGradeLevel]);
+  }, [profile.uid, hasLinkedStudent, activeGradeLevel]);
 
-  useEffect(() => {
-    if (!selectedStudentUid) {
-      setProgressById({});
-      return;
-    }
-
-    let active = true;
-    const unsubscribe = subscribeStudentLessonProgress(
-      selectedStudentUid,
-      (map) => {
-        if (active) {
-          setProgressById(map);
-          if (!manualGradeSelected) {
-            const inferred = detectGradeLevelFromProgressRecords(Object.values(map));
-            if (inferred) {
-              setActiveGradeLevel(inferred);
-            }
-          }
-        }
-      },
-      (err) => {
-        console.error('Student progress listener error:', err);
-      },
-    );
-
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [selectedStudentUid, manualGradeSelected]);
-
-  const activeSubject = subjects.find((s) => s.subjectId === activeSubjectId) ?? null;
-  const activeStudent = approvedStudents.find((s) => s.studentUid === selectedStudentUid) ?? null;
+  const activeSubject = hasLinkedStudent
+    ? subjects.find((s) => s.subjectId === activeSubjectId) ?? null
+    : null;
 
   return (
     <div className="min-h-screen bg-[#F0F5FA] dark:bg-[#0B1320] transition-colors">
-      {activeTab === 'home' && activeSubject && (
+      {activeTab === 'home' && !hasLinkedStudent && (
+        <ParentUnlinkedState
+          profile={profile}
+          linksLoading={linksLoading}
+          pendingCount={pendingCount}
+          theme={theme}
+          onToggleTheme={onToggleTheme}
+          onOpenAccountTab={() => setActiveTab('account')}
+        />
+      )}
+
+      {activeTab === 'home' && hasLinkedStudent && activeSubject && (
         <SubjectLessonsView
           subject={activeSubject}
           progressById={progressById}
@@ -145,92 +176,57 @@ export function ParentWorkspace(props: ParentWorkspaceProps) {
         />
       )}
 
-      {activeTab === 'home' && !activeSubject && (
+      {activeTab === 'home' && hasLinkedStudent && !activeSubject && activeGradeLevel && (
         <StudentDashboard
           profile={profile}
           subjects={subjects}
           subjectsLoading={subjectsLoading}
           progressById={progressById}
           links={links}
+          notifications={notifications}
+          onMarkNotificationRead={onMarkNotificationRead}
+          onMarkAllNotificationsRead={onMarkAllNotificationsRead}
           theme={theme}
           onToggleTheme={onToggleTheme}
           activeGradeLevel={activeGradeLevel}
-          onChangeGradeLevel={(nextGrade) => {
-            setManualGradeSelected(true);
-            setActiveSubjectId(null);
-            setActiveGradeLevel(nextGrade);
-          }}
           isParentMode={true}
           approvedStudents={approvedStudents}
           selectedStudentUid={selectedStudentUid}
           onSelectStudentUid={(uid) => {
-            setManualGradeSelected(false);
             setActiveSubjectId(null);
+            setProgressById({});
             setSelectedStudentUid(uid);
           }}
           onOpenSubject={(subjectId) => setActiveSubjectId(subjectId)}
           onOpenProfileTab={() => setActiveTab('account')}
+          onOpenHelpRequest={(reqId) => {
+            setFocusedHelpRequestId(reqId ?? null);
+            setActiveTab('help');
+          }}
         />
       )}
 
       {activeTab === 'chats' && (
-        <main className="min-h-screen pb-28 flex flex-col">
-          <header className="bg-gradient-to-l from-[#102642] via-[#174A7E] to-[#101D30] dark:from-[#0C1D34] dark:via-[#123359] dark:to-[#08101C] text-white">
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <EduParentLogo className="w-10 h-10" />
-                <div>
-                  <h1 className="text-lg font-bold">المحادثات</h1>
-                  <p className="text-xs text-blue-100/90">التواصل المباشر مع الأبناء</p>
-                </div>
-              </div>
-              {theme && onToggleTheme && (
-                <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="header" />
-              )}
-            </div>
-          </header>
-          <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-8">
-            <div className="bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200 dark:border-slate-700 p-8 text-center space-y-2 shadow-xs">
-              <MessageSquare className="w-8 h-8 text-[#3979B9] dark:text-[#60A5FA] mx-auto" aria-hidden="true" />
-              <h2 className="text-base font-bold text-[#101D30] dark:text-white">
-                قسم المحادثات قيد الإعداد
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-md mx-auto">
-                سيتم تفعيل المحادثات المباشرة مع التلاميذ في المرحلة القادمة.
-              </p>
-            </div>
-          </div>
-        </main>
+        <ChatPanel
+          profile={profile}
+          links={links}
+          theme={theme}
+          onToggleTheme={onToggleTheme}
+          onOpenAccountTab={() => setActiveTab('account')}
+        />
       )}
 
       {activeTab === 'help' && (
-        <main className="min-h-screen pb-28 flex flex-col">
-          <header className="bg-gradient-to-l from-[#102642] via-[#174A7E] to-[#101D30] dark:from-[#0C1D34] dark:via-[#123359] dark:to-[#08101C] text-white">
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <EduParentLogo className="w-10 h-10" />
-                <div>
-                  <h1 className="text-lg font-bold">طلبات المساعدة</h1>
-                  <p className="text-xs text-blue-100/90">أسئلة التلاميذ حول المواد والدروس</p>
-                </div>
-              </div>
-              {theme && onToggleTheme && (
-                <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="header" />
-              )}
-            </div>
-          </header>
-          <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-8">
-            <div className="bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200 dark:border-slate-700 p-8 text-center space-y-2 shadow-xs">
-              <HelpCircle className="w-8 h-8 text-[#3979B9] dark:text-[#60A5FA] mx-auto" aria-hidden="true" />
-              <h2 className="text-base font-bold text-[#101D30] dark:text-white">
-                طلبات المساعدة قيد الإعداد
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-md mx-auto">
-                ستصل هنا طلبات المساعدة التي يرسلها الأبناء عند الحاجة لشرح درس معين.
-              </p>
-            </div>
-          </div>
-        </main>
+        <HelpRequestsPanel
+          profile={profile}
+          links={links}
+          subjects={subjects}
+          theme={theme}
+          onToggleTheme={onToggleTheme}
+          onOpenAccountTab={() => setActiveTab('account')}
+          focusedRequestId={focusedHelpRequestId}
+          onClearFocusedRequest={() => setFocusedHelpRequestId(null)}
+        />
       )}
 
       {activeTab === 'account' && (

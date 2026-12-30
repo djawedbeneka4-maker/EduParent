@@ -8,16 +8,20 @@ import {
   generateSessionId,
   getSupportedAuthProvider,
   isAllowedAuthUser,
+  isHostnameInAuthorizedDomains,
   isValidDocumentId,
+  normalizeProviderName,
   sanitizeProfilePreferences,
   sortSessionsDesc,
   validateEmailPasswordForm,
 } from './authRules';
 
-test('allows verified Google and Email/Password users only', () => {
+test('allows Email/Password users immediately and verified Google users', () => {
+  assert.equal(normalizeProviderName('google'), 'google.com');
+  assert.equal(normalizeProviderName('email'), 'password');
   assert.equal(isAllowedAuthUser(['google.com'], true), true);
   assert.equal(isAllowedAuthUser(['password'], true), true);
-  assert.equal(isAllowedAuthUser(['password'], false), false);
+  assert.equal(isAllowedAuthUser(['password'], false), true);
   assert.equal(isAllowedAuthUser(['google.com'], false), false);
   assert.equal(isAllowedAuthUser(['anonymous'], true), false);
   assert.equal(getSupportedAuthProvider(['password']), 'password');
@@ -77,7 +81,8 @@ test('validates email, password, registration, and password-reset forms', () => 
   assert.equal(okReset.valid, true);
 });
 
-test('validates Firestore document IDs strictly', () => {
+test('validates UID and document IDs strictly', () => {
+  assert.equal(isValidDocumentId('11111111-2222-4333-8444-555555555555'), true);
   assert.equal(isValidDocumentId('abc_123-XYZ'), true);
   assert.equal(isValidDocumentId(''), false);
   assert.equal(isValidDocumentId('bad/id'), false);
@@ -99,13 +104,13 @@ test('sanitizes and validates profile preference lengths', () => {
   assert.ok(tooLong.errors.bio);
 });
 
-test('builds blueprint-compliant profile payloads for Google and Password users', () => {
+test('builds profile payloads for Google and Email/Password users', () => {
   const passwordUser = buildUserProfileBase({
-    uid: 'passUser_01',
+    uid: '11111111-2222-4333-8444-555555555555',
     email: 'student@example.com',
     displayName: 'سارة محمد',
     photoURL: null,
-    emailVerified: true,
+    emailVerified: false,
     providerIds: ['password'],
   });
   assert.equal(passwordUser.providerId, 'password');
@@ -118,17 +123,19 @@ test('builds blueprint-compliant profile payloads for Google and Password users'
       displayName: 'User',
       photoURL: null,
       emailVerified: false,
-      providerIds: ['password'],
+      providerIds: ['google.com'],
     }),
   );
 });
 
 test('maps Firebase auth error codes to localized Arabic guidance', () => {
   assert.match(formatAuthErrorArabic('auth/invalid-credential'), /غير صحيحة/);
+  assert.match(formatAuthErrorArabic('auth/popup-closed-by-user'), /Google/);
+  assert.match(formatAuthErrorArabic('auth/popup-blocked'), /المنبثقة/);
   assert.match(formatAuthErrorArabic('auth/email-already-in-use'), /مسجّل بالفعل/);
   assert.match(formatAuthErrorArabic('auth/weak-password'), /ضعيفة/);
-  assert.match(formatAuthErrorArabic('auth/operation-not-allowed'), /Firebase Console/);
-  assert.match(formatAuthErrorArabic('auth/popup-closed-by-user'), /إغلاق/);
+  assert.match(formatAuthErrorArabic('auth/operation-not-allowed'), /Firebase Authentication/);
+  assert.match(formatAuthErrorArabic('auth/network-request-failed'), /الشبكة/);
 });
 
 test('formats device labels and sorts sessions newest-first', () => {
@@ -151,3 +158,25 @@ test('formats device labels and sorts sessions newest-first', () => {
     ['s3', 's2', 's1'],
   );
 });
+
+test('checks whether hostname is covered by Firebase authorized domains', () => {
+  const domains = [
+    'gen-lang-client-0062822237.firebaseapp.com',
+    'ais-dev-o76kmnj5mxot36uf2c4vqg-1047541627089.europe-west2.run.app',
+  ];
+  assert.equal(isHostnameInAuthorizedDomains('localhost', domains), true);
+  assert.equal(isHostnameInAuthorizedDomains('127.0.0.1', domains), true);
+  assert.equal(
+    isHostnameInAuthorizedDomains('gen-lang-client-0062822237.firebaseapp.com', domains),
+    true,
+  );
+  assert.equal(
+    isHostnameInAuthorizedDomains(
+      'ais-dev-o76kmnj5mxot36uf2c4vqg-1047541627089.europe-west2.run.app',
+      domains,
+    ),
+    true,
+  );
+  assert.equal(isHostnameInAuthorizedDomains('eduparent-dz.vercel.app', domains), false);
+});
+

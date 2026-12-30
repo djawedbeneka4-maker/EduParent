@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ThemeMode } from '../../hooks/useTheme';
+import type { NotificationRecord } from '../../services/communicationService';
 import type { ParentStudentLink } from '../../services/linkService';
 import type { UserProfile } from '../../services/userService';
 import {
@@ -50,8 +51,12 @@ interface StudentDashboardProps {
   subjectsLoading: boolean;
   progressById: Record<string, LessonProgressRecord>;
   links: ParentStudentLink[];
+  notifications?: NotificationRecord[];
+  onMarkNotificationRead?: (notificationId: string) => void;
+  onMarkAllNotificationsRead?: () => void;
   onOpenSubject: (subjectId: string) => void;
   onOpenProfileTab: () => void;
+  onOpenHelpRequest?: (requestId?: string | null) => void;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
   activeGradeLevel?: string;
@@ -69,8 +74,12 @@ export function StudentDashboard({
   subjectsLoading,
   progressById,
   links,
+  notifications = [],
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   onOpenSubject,
   onOpenProfileTab,
+  onOpenHelpRequest,
   theme,
   onToggleTheme,
   activeGradeLevel,
@@ -162,11 +171,20 @@ export function StudentDashboard({
   const progressRecords = Object.values(progressById);
   const latestActivity = getLatestReviewedActivity(progressRecords);
   const recentUpdates = getRecentLessonUpdates(progressRecords, isParentMode ? 8 : 5);
+  const unreadNotifications = notifications.filter((n) => !n.isRead);
   const activeLinkAlerts = links.filter(
     (l) => l.status === 'approved' || l.status === 'pending' || l.status === 'rejected',
   );
   const unreadCount =
-    activeLinkAlerts.length > 0 ? activeLinkAlerts.length : recentUpdates.length > 0 ? 1 : 0;
+    unreadNotifications.length > 0
+      ? unreadNotifications.length
+      : notifications.length > 0
+        ? 0
+        : activeLinkAlerts.length > 0
+          ? activeLinkAlerts.length
+          : recentUpdates.length > 0
+            ? 1
+            : 0;
 
   const headerBadgeText = isParentMode
     ? activeStudent
@@ -232,17 +250,74 @@ export function StudentDashboard({
                   aria-label="قائمة الإشعارات"
                   className="absolute left-0 mt-2 w-72 rounded-2xl bg-white dark:bg-[#131F31] text-[#101D30] dark:text-slate-100 border border-slate-200 dark:border-slate-700 shadow-lg p-4 z-40 space-y-3"
                 >
-                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-2">
+                  <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-2 gap-2">
                     <span className="text-xs font-bold text-[#101D30] dark:text-white">التنبيهات</span>
-                    <button
-                      type="button"
-                      onClick={() => setNotificationsOpen(false)}
-                      className="text-xs text-[#3979B9] dark:text-[#60A5FA] font-medium cursor-pointer"
-                    >
-                      إغلاق
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {unreadNotifications.length > 0 && onMarkAllNotificationsRead && (
+                        <button
+                          type="button"
+                          onClick={onMarkAllNotificationsRead}
+                          className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium cursor-pointer"
+                        >
+                          تحديد كمقروء
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setNotificationsOpen(false)}
+                        className="text-xs text-[#3979B9] dark:text-[#60A5FA] font-medium cursor-pointer"
+                      >
+                        إغلاق
+                      </button>
+                    </div>
                   </div>
-                  {activeLinkAlerts.length > 0 ? (
+                  {notifications.length > 0 ? (
+                    <ul className="space-y-2 text-xs max-h-72 overflow-y-auto">
+                      {notifications.slice(0, 8).map((item) => {
+                        const isHelpDeepLink =
+                          Boolean(onOpenHelpRequest) &&
+                          (item.type === 'help_request' ||
+                            item.type === 'help_reply' ||
+                            item.type === 'lesson_needs_help');
+                        return (
+                          <li key={item.id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onMarkNotificationRead?.(item.id);
+                                if (isHelpDeepLink) {
+                                  setNotificationsOpen(false);
+                                  onOpenHelpRequest?.(
+                                    item.type === 'lesson_needs_help' ? null : item.relatedId,
+                                  );
+                                }
+                              }}
+                              className={`w-full text-right p-2.5 rounded-xl transition-colors cursor-pointer space-y-0.5 ${
+                                item.isRead
+                                  ? 'bg-slate-50 dark:bg-[#0B1220] text-slate-500 dark:text-slate-400'
+                                  : 'bg-[#F0F5FA] dark:bg-[#0D1626] text-slate-800 dark:text-slate-100 border border-[#3979B9]/25'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-[#174A7E] dark:text-[#60A5FA]">
+                                  {item.title}
+                                </span>
+                                <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                                  {formatRelativeTimeArabic(item.createdAtMs)}
+                                </span>
+                              </div>
+                              <p className="leading-relaxed">{item.body}</p>
+                              {isHelpDeepLink && (
+                                <span className="inline-block text-[10px] font-semibold text-[#174A7E] dark:text-blue-300 pt-0.5">
+                                  عرض الملاحظة وصفحة الدرس ←
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : activeLinkAlerts.length > 0 ? (
                     <ul className="space-y-2 text-xs">
                       {activeLinkAlerts.slice(0, 3).map((link) => (
                         <li
@@ -467,6 +542,33 @@ export function StudentDashboard({
           </section>
         )}
 
+        {isParentMode && approvedStudents.length === 0 ? (
+          <section
+            aria-label="لا يوجد تلميذ مرتبط"
+            className="bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm p-8 text-center space-y-4"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-[#E8F1FA] dark:bg-[#192D47] flex items-center justify-center text-[#174A7E] dark:text-[#60A5FA]">
+              <Users className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <div className="space-y-1.5 max-w-md mx-auto">
+              <h2 className="text-base sm:text-lg font-bold text-[#101D30] dark:text-white">
+                لا يوجد أي تلميذ مرتبط بحسابك حالياً
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                لا يظهر أي فهرس دراسي قبل ربط حسابك بتلميذ واحد على الأقل. اربط حساب ابنك ليظهر فهرسه هنا.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenProfileTab}
+              className="min-h-[42px] px-5 py-2 rounded-xl bg-[#174A7E] hover:bg-[#103861] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Users className="w-4 h-4" aria-hidden="true" />
+              <span>ربط تلميذ</span>
+            </button>
+          </section>
+        ) : (
+          <>
         <section aria-labelledby="subjects-heading" className="space-y-4">
           <div className="space-y-1">
             <h2 id="subjects-heading" className="text-lg sm:text-xl font-bold text-[#101D30] dark:text-white">
@@ -673,6 +775,8 @@ export function StudentDashboard({
             )}
           </div>
         </section>
+          </>
+        )}
       </main>
     </div>
   );

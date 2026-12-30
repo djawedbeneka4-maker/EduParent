@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { HelpCircle, Home, MessageSquare, User } from 'lucide-react';
 import type { ThemeMode } from '../../hooks/useTheme';
+import type { NotificationRecord } from '../../services/communicationService';
 import type { GeneratedLinkCodeResult, ParentStudentLink } from '../../services/linkService';
 import {
   ensureInitialStudentProgressSeeded,
@@ -20,8 +21,8 @@ import {
 } from '../../utils/curriculum';
 import { findGradeOption, getDefaultSubjectsForGrade } from '../../utils/curriculumCatalog';
 import { AccountPortal } from '../AccountPortal';
-import { ThemeToggleButton } from '../ThemeToggleButton';
-import { EduParentLogo } from './EduIcons';
+import { ChatPanel } from '../shared/ChatPanel';
+import { HelpRequestsPanel } from '../shared/HelpRequestsPanel';
 import { StudentDashboard } from './StudentDashboard';
 import { SubjectLessonsView } from './SubjectLessonsView';
 
@@ -37,6 +38,9 @@ interface StudentWorkspaceProps {
   links: ParentStudentLink[];
   linksLoading: boolean;
   linksError: string | null;
+  notifications?: NotificationRecord[];
+  onMarkNotificationRead?: (id: string) => void;
+  onMarkAllNotificationsRead?: () => void;
   activeGeneratedCode: GeneratedLinkCodeResult | null;
   onGenerateNewParentCode: () => Promise<void>;
   onSubmitStudentCode: (rawCode: string) => Promise<void>;
@@ -50,11 +54,21 @@ interface StudentWorkspaceProps {
 }
 
 export function StudentWorkspace(props: StudentWorkspaceProps) {
-  const { profile, links, onUpdateGradeLevel, theme, onToggleTheme } = props;
+  const {
+    profile,
+    links,
+    notifications = [],
+    onMarkNotificationRead,
+    onMarkAllNotificationsRead,
+    onUpdateGradeLevel,
+    theme,
+    onToggleTheme,
+  } = props;
   const activeGradeLevel = findGradeOption(profile.gradeLevel).gradeLevel;
 
   const [activeTab, setActiveTab] = useState<StudentBottomTab>('home');
   const [activeSubjectId, setActiveSubjectId] = useState<string | null>(null);
+  const [focusedHelpRequestId, setFocusedHelpRequestId] = useState<string | null>(null);
 
   const [subjects, setSubjects] = useState<SubjectItem[]>(() =>
     getDefaultSubjectsForGrade(activeGradeLevel),
@@ -211,6 +225,9 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
           subjectsLoading={subjectsLoading}
           progressById={progressById}
           links={links}
+          notifications={notifications}
+          onMarkNotificationRead={onMarkNotificationRead}
+          onMarkAllNotificationsRead={onMarkAllNotificationsRead}
           theme={theme}
           onToggleTheme={onToggleTheme}
           activeGradeLevel={activeGradeLevel}
@@ -218,67 +235,34 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
           isChangingGrade={changingGrade}
           onOpenSubject={(subjectId) => setActiveSubjectId(subjectId)}
           onOpenProfileTab={() => setActiveTab('account')}
+          onOpenHelpRequest={(reqId) => {
+            setFocusedHelpRequestId(reqId ?? null);
+            setActiveTab('help');
+          }}
         />
       )}
 
       {activeTab === 'chats' && (
-        <main className="min-h-screen pb-28 flex flex-col">
-          <header className="bg-gradient-to-l from-[#102642] via-[#174A7E] to-[#101D30] dark:from-[#0C1D34] dark:via-[#123359] dark:to-[#08101C] text-white">
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <EduParentLogo className="w-10 h-10" />
-                <div>
-                  <h1 className="text-lg font-bold">المحادثات</h1>
-                  <p className="text-xs text-blue-100/90">التواصل المباشر مع ولي الأمر</p>
-                </div>
-              </div>
-              {theme && onToggleTheme && (
-                <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="header" />
-              )}
-            </div>
-          </header>
-          <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-8">
-            <div className="bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200 dark:border-slate-700 p-8 text-center space-y-2 shadow-xs">
-              <MessageSquare className="w-8 h-8 text-[#3979B9] dark:text-[#60A5FA] mx-auto" aria-hidden="true" />
-              <h2 className="text-base font-bold text-[#101D30] dark:text-white">
-                قسم المحادثات قيد الإعداد
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-md mx-auto">
-                سيتم تفعيل المحادثات الخاصة بين التلميذ وولي الأمر في مرحلة التواصل القادمة بعد إكمال واجهة الدراسة والمراجعة.
-              </p>
-            </div>
-          </div>
-        </main>
+        <ChatPanel
+          profile={profile}
+          links={links}
+          theme={theme}
+          onToggleTheme={onToggleTheme}
+          onOpenAccountTab={() => setActiveTab('account')}
+        />
       )}
 
       {activeTab === 'help' && (
-        <main className="min-h-screen pb-28 flex flex-col">
-          <header className="bg-gradient-to-l from-[#102642] via-[#174A7E] to-[#101D30] dark:from-[#0C1D34] dark:via-[#123359] dark:to-[#08101C] text-white">
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <EduParentLogo className="w-10 h-10" />
-                <div>
-                  <h1 className="text-lg font-bold">طلب المساعدة</h1>
-                  <p className="text-xs text-blue-100/90">إرسال سؤال حول مادة أو درس لولي الأمر</p>
-                </div>
-              </div>
-              {theme && onToggleTheme && (
-                <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="header" />
-              )}
-            </div>
-          </header>
-          <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-8">
-            <div className="bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200 dark:border-slate-700 p-8 text-center space-y-2 shadow-xs">
-              <HelpCircle className="w-8 h-8 text-[#3979B9] dark:text-[#60A5FA] mx-auto" aria-hidden="true" />
-              <h2 className="text-base font-bold text-[#101D30] dark:text-white">
-                طلبات المساعدة قيد الإعداد
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-md mx-auto">
-                ستتمكن في المرحلة القادمة من إرسال طلب مساعدة محدد بالدرس والمادة إلى ولي أمرك.
-              </p>
-            </div>
-          </div>
-        </main>
+        <HelpRequestsPanel
+          profile={profile}
+          links={links}
+          subjects={subjects}
+          theme={theme}
+          onToggleTheme={onToggleTheme}
+          onOpenAccountTab={() => setActiveTab('account')}
+          focusedRequestId={focusedHelpRequestId}
+          onClearFocusedRequest={() => setFocusedHelpRequestId(null)}
+        />
       )}
 
       {activeTab === 'account' && (

@@ -21,6 +21,7 @@ interface LoginViewProps {
   onEmailSignUp: (displayName: string, email: string, password: string) => Promise<void>;
   onResetPassword: (email: string) => Promise<void>;
   isSubmitting: boolean;
+  googleAuthAvailable?: boolean;
   errorMessage: string | null;
   infoMessage: string | null;
   onDismissMessages: () => void;
@@ -34,6 +35,7 @@ export function LoginView({
   onEmailSignUp,
   onResetPassword,
   isSubmitting,
+  googleAuthAvailable = true,
   errorMessage,
   infoMessage,
   onDismissMessages,
@@ -97,9 +99,11 @@ export function LoginView({
 
   const subtitleText =
     mode === 'login'
-      ? 'سجّل دخولك بالبريد الإلكتروني وكلمة المرور أو عبر حساب جوجل.'
+      ? googleAuthAvailable
+        ? 'سجّل دخولك بالبريد الإلكتروني وكلمة المرور أو عبر حساب جوجل.'
+        : 'سجّل دخولك بالبريد الإلكتروني وكلمة المرور لمتابعة الدروس بأمان.'
       : mode === 'register'
-        ? 'أنشئ حساباً جديداً وسنرسل لك رابط تفعيل على بريدك الإلكتروني.'
+        ? 'أنشئ حساباً جديداً بالاسم والبريد الإلكتروني وكلمة المرور للبدء فوراً.'
         : 'أدخل بريدك الإلكتروني لنرسل لك رابط إعادة تعيين كلمة المرور.';
 
   return (
@@ -305,7 +309,7 @@ export function LoginView({
             </button>
           </form>
 
-          {mode !== 'reset' && (
+          {mode !== 'reset' && googleAuthAvailable && (
             <>
               <div className="relative flex items-center py-1">
                 <div className="flex-grow border-t border-slate-200 dark:border-slate-700" />

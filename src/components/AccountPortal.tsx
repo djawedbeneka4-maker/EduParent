@@ -1433,7 +1433,7 @@ export function AccountPortal({
                   أمان الحساب والمصادقة الموثّقة
                 </h2>
                 <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                  حسابك محمي بمصادقة حقيقية عبر Firebase Authentication مع إلزامية تأكيد البريد الإلكتروني، وتخزين بصمة مشفّرة (SHA-256) لرموز الربط فقط، وموافقة صريحة من ولي الأمر قبل إتمام أي ربط.
+                  حسابك محمي بمصادقة حقيقية عبر Firebase Authentication وقواعد أمان صارمة في Cloud Firestore مع إلزامية تأكيد البريد الإلكتروني، وتخزين بصمة مشفّرة (SHA-256) لرموز الربط فقط، وموافقة صريحة من ولي الأمر قبل إتمام أي ربط.
                 </p>
               </div>
             </div>

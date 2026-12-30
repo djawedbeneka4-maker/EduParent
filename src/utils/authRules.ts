@@ -68,24 +68,45 @@ export interface SessionRecordLike {
 }
 
 export function isValidDocumentId(id: string): boolean {
-  return typeof id === 'string' && id.length >= 1 && id.length <= PROFILE_LIMITS.UID_MAX && VALID_ID_REGEX.test(id);
+  return (
+    typeof id === 'string' &&
+    id.length >= 1 &&
+    id.length <= PROFILE_LIMITS.UID_MAX &&
+    VALID_ID_REGEX.test(id)
+  );
+}
+
+export function normalizeProviderName(provider: string): string {
+  const lower = provider.trim().toLowerCase();
+  if (lower === 'google' || lower === 'google.com') {
+    return 'google.com';
+  }
+  if (lower === 'email' || lower === 'password') {
+    return 'password';
+  }
+  return lower;
 }
 
 export function getSupportedAuthProvider(providerIds: string[]): SupportedAuthProvider | null {
-  if (providerIds.includes('google.com')) {
+  const normalized = providerIds.map(normalizeProviderName);
+  if (normalized.includes('google.com')) {
     return 'google.com';
   }
-  if (providerIds.includes('password')) {
+  if (normalized.includes('password')) {
     return 'password';
   }
   return null;
 }
 
 export function isAllowedAuthUser(providerIds: string[], emailVerified: boolean): boolean {
-  if (!emailVerified) {
+  const provider = getSupportedAuthProvider(providerIds);
+  if (!provider) {
     return false;
   }
-  return getSupportedAuthProvider(providerIds) !== null;
+  if (provider === 'password') {
+    return true;
+  }
+  return emailVerified;
 }
 
 export function validateEmailPasswordForm(input: AuthFormInput): AuthFormValidationResult {
@@ -126,7 +147,10 @@ export function validateEmailPasswordForm(input: AuthFormInput): AuthFormValidat
       };
     }
 
-    if (password.length < PROFILE_LIMITS.PASSWORD_MIN || password.length > PROFILE_LIMITS.PASSWORD_MAX) {
+    if (
+      password.length < PROFILE_LIMITS.PASSWORD_MIN ||
+      password.length > PROFILE_LIMITS.PASSWORD_MAX
+    ) {
       return {
         valid: false,
         error: `يجب أن تتكون كلمة المرور من ${PROFILE_LIMITS.PASSWORD_MIN} أحرف على الأقل.`,
@@ -149,7 +173,6 @@ export function validateEmailPasswordForm(input: AuthFormInput): AuthFormValidat
     };
   }
 
-  // login mode
   if (!password || password.length > PROFILE_LIMITS.PASSWORD_MAX) {
     return {
       valid: false,
@@ -165,7 +188,9 @@ export function validateEmailPasswordForm(input: AuthFormInput): AuthFormValidat
   };
 }
 
-export function sanitizeProfilePreferences(input: ProfilePreferencesInput): ProfileValidationResult {
+export function sanitizeProfilePreferences(
+  input: ProfilePreferencesInput,
+): ProfileValidationResult {
   const nickname = input.nickname.trim();
   const bio = input.bio.trim();
   const errors: ProfileValidationResult['errors'] = {};
@@ -200,8 +225,8 @@ export function buildUserProfileBase(user: AuthUserSeed): {
   }
 
   const providerId = getSupportedAuthProvider(user.providerIds);
-  if (!user.emailVerified || !providerId) {
-    throw new Error('يجب أن يكون الحساب مفعّلاً ومرتبطاً ببريد موثّق.');
+  if (!providerId || (providerId === 'google.com' && !user.emailVerified)) {
+    throw new Error('طريقة المصادقة غير صالحة أو البريد غير موثّق.');
   }
 
   const email = (user.email ?? '').trim();
@@ -237,51 +262,52 @@ export function buildUserProfileBase(user: AuthUserSeed): {
 export function formatAuthErrorArabic(errorCodeOrMessage: string): string {
   const code = errorCodeOrMessage.toLowerCase();
 
-  if (code.includes('invalid-credential') || code.includes('wrong-password') || code.includes('user-not-found')) {
+  if (code.includes('auth/popup-closed-by-user') || code.includes('auth/cancelled-popup-request')) {
+    return 'تم إغلاق نافذة تسجيل الدخول عبر Google قبل إكمال العملية.';
+  }
+  if (code.includes('auth/popup-blocked')) {
+    return 'حظر المتصفح نافذة تسجيل الدخول المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مرة أخرى.';
+  }
+  if (code.includes('auth/unauthorized-domain')) {
+    return 'هذا النطاق غير مصرّح له في إعدادات المصادقة (Authorized Domains).';
+  }
+  if (code.includes('auth/operation-not-allowed')) {
+    return 'مزود تسجيل الدخول هذا غير مفعّل في إعدادات Firebase Authentication.';
+  }
+  if (
+    code.includes('auth/invalid-credential') ||
+    code.includes('auth/wrong-password') ||
+    code.includes('auth/user-not-found') ||
+    code.includes('auth/invalid-login-credentials')
+  ) {
     return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
   }
-  if (code.includes('email-already-in-use')) {
+  if (code.includes('auth/email-already-in-use')) {
     return 'هذا البريد الإلكتروني مسجّل بالفعل. يمكنك تسجيل الدخول أو استعادة كلمة المرور.';
   }
-  if (code.includes('weak-password')) {
+  if (code.includes('auth/weak-password')) {
     return 'كلمة المرور ضعيفة. يرجى استخدام 8 أحرف على الأقل تتضمن أحرفاً وأرقاماً.';
   }
-  if (code.includes('invalid-email')) {
+  if (code.includes('auth/invalid-email')) {
     return 'صيغة البريد الإلكتروني غير صحيحة.';
   }
-  if (code.includes('too-many-requests')) {
+  if (code.includes('auth/too-many-requests')) {
     return 'تم تنفيذ محاولات كثيرة متتالية. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.';
   }
-  if (code.includes('popup-closed-by-user')) {
-    return 'تم إغلاق نافذة تسجيل الدخول بجوجل قبل إكمال العملية. يمكنك المحاولة مرة أخرى.';
-  }
-  if (code.includes('popup-blocked')) {
-    return 'قام المتصفح بحظر النافذة المنبثقة لتسجيل الدخول. يرجى السماح بالنوافذ المنبثقة لهذا الموقع ثم إعادة المحاولة.';
-  }
-  if (code.includes('cancelled-popup-request')) {
-    return 'يوجد طلب تسجيل دخول مفتوح بالفعل. يرجى إكماله أو المحاولة مجدداً.';
-  }
-  if (code.includes('network-request-failed')) {
+  if (code.includes('auth/network-request-failed') || code.includes('network')) {
     return 'تعذّر الاتصال بالشبكة أثناء التحقق من الحساب. تحقق من اتصالك بالإنترنت.';
   }
-  if (code.includes('user-disabled')) {
+  if (code.includes('auth/user-disabled')) {
     return 'تم تعطيل هذا الحساب. يرجى التواصل مع الدعم.';
   }
-  if (code.includes('operation-not-allowed')) {
-    return 'تسجيل الدخول بالبريد الإلكتروني وكلمة المرور غير مفعّل بعد في Firebase Console. يرجى تفعيله من إعدادات Authentication.';
+  if (code.includes('auth/account-exists-with-different-credential')) {
+    return 'هذا البريد مرتبط بطريقة تسجيل دخول أخرى. جرّب تسجيل الدخول بالطريقة السابقة.';
   }
-  if (code.includes('unauthorized-domain')) {
-    return 'نطاق هذا الموقع غير مصرح به في Firebase Authentication. أضف نطاق الموقع (مثل username.github.io) إلى Authorized domains.';
+  if (code.includes('auth/requires-recent-login')) {
+    return 'لأسباب أمنية، يرجى إعادة تسجيل الدخول ثم المحاولة مرة أخرى.';
   }
   if (code.includes('unsupported-provider')) {
     return 'طريقة تسجيل الدخول هذه غير مدعومة.';
-  }
-  if (
-    code.includes('client is offline') ||
-    code.includes('unavailable') ||
-    code.includes('could not reach cloud firestore')
-  ) {
-    return 'تعذّر الاتصال بقاعدة البيانات حالياً. يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.';
   }
 
   return 'حدث خطأ أثناء المصادقة. يرجى التحقق من البيانات والمحاولة مرة أخرى.';
@@ -323,10 +349,30 @@ export function formatDeviceLabel(userAgent: string): string {
 }
 
 export function generateSessionId(nowMs: number = Date.now(), randomPart?: string): string {
-  const suffix = (randomPart ?? Math.random().toString(36).slice(2, 10)).replace(/[^a-zA-Z0-9_-]/g, '');
+  const suffix = (randomPart ?? Math.random().toString(36).slice(2, 10)).replace(
+    /[^a-zA-Z0-9_-]/g,
+    '',
+  );
   return `sess_${nowMs}_${suffix || '0'}`.slice(0, PROFILE_LIMITS.UID_MAX);
 }
 
 export function sortSessionsDesc<T extends SessionRecordLike>(sessions: T[]): T[] {
   return [...sessions].sort((a, b) => b.createdAtMs - a.createdAtMs);
 }
+
+export function isHostnameInAuthorizedDomains(
+  hostname: string,
+  authorizedDomains: string[],
+): boolean {
+  const normalizedHost = hostname.trim().toLowerCase();
+  if (!normalizedHost) return false;
+  if (normalizedHost === 'localhost' || normalizedHost === '127.0.0.1') {
+    return true;
+  }
+  return authorizedDomains.some((domain) => {
+    const clean = domain.trim().toLowerCase();
+    if (!clean) return false;
+    return normalizedHost === clean || normalizedHost.endsWith(`.${clean}`);
+  });
+}
+

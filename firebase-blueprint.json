@@ -237,6 +237,11 @@
           "minLength": 3,
           "maxLength": 254
         },
+        "studentGradeLevel": {
+          "type": "string",
+          "description": "Student grade level associated with this link.",
+          "maxLength": 60
+        },
         "codeHashUsed": {
           "type": "string",
           "description": "SHA-256 hash of the parent link code used for this request.",
@@ -454,6 +459,283 @@
         "reviewed",
         "updatedAt"
       ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time direct message inside an approved parent-student link.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "linkId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["parent", "student"],
+          "maxLength": 16
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messageId",
+        "linkId",
+        "parentUid",
+        "studentUid",
+        "senderUid",
+        "senderRole",
+        "body",
+        "createdAt"
+      ]
+    },
+    "HelpRequest": {
+      "title": "HelpRequest",
+      "description": "Structured lesson or exercise help request sent by a student to an approved parent.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "linkId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stageId": {
+          "type": "string",
+          "enum": ["primary", "middle", "secondary"],
+          "description": "Education stage identifier selected for this request.",
+          "maxLength": 16
+        },
+        "stageLabel": {
+          "type": "string",
+          "description": "Education stage Arabic label (e.g. الطور المتوسط).",
+          "maxLength": 40
+        },
+        "gradeLevel": {
+          "type": "string",
+          "description": "Target Algerian grade level (e.g. السنة الثانية متوسط).",
+          "maxLength": 60
+        },
+        "subjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subjectTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "unitTitle": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "lessonId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lessonTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "issueScope": {
+          "type": "string",
+          "enum": ["lesson", "exercise"],
+          "maxLength": 16
+        },
+        "exerciseTitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "exerciseNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "answered", "resolved"],
+          "maxLength": 16
+        },
+        "parentReply": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "repliedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "resolvedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "resolvedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "resolvedByRole": {
+          "type": "string",
+          "enum": ["parent", "student"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requestId",
+        "linkId",
+        "studentUid",
+        "parentUid",
+        "subjectId",
+        "subjectTitle",
+        "lessonId",
+        "lessonTitle",
+        "issueScope",
+        "question",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "User-scoped notification item created by linked family activity.",
+      "type": "object",
+      "properties": {
+        "notificationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "link_request",
+            "link_approved",
+            "link_rejected",
+            "link_revoked",
+            "lesson_needs_help",
+            "help_request",
+            "help_reply",
+            "chat_message"
+          ],
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "relatedId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "notificationId",
+        "userId",
+        "actorUid",
+        "type",
+        "title",
+        "body",
+        "isRead",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -473,7 +755,13 @@
       "schema": {
         "$ref": "#/entities/LessonProgress"
       },
-      "description": "Student self-recorded lesson review checkboxes; readable by approved linked parent."
+      "description": "Student self-recorded lesson review states; readable by approved linked parent."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": {
+        "$ref": "#/entities/NotificationItem"
+      },
+      "description": "User-scoped notifications readable and markable as read only by the owner."
     },
     "/linkCodes/{codeHash}": {
       "schema": {
@@ -486,6 +774,18 @@
         "$ref": "#/entities/ParentStudentLink"
       },
       "description": "Parent-student link requests and active links."
+    },
+    "/parentStudentLinks/{linkId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ChatMessage"
+      },
+      "description": "Real-time messages inside an approved parent-student link."
+    },
+    "/parentStudentLinks/{linkId}/helpRequests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/HelpRequest"
+      },
+      "description": "Structured lesson/exercise help requests inside an approved parent-student link."
     },
     "/subjects/{subjectId}": {
       "schema": {

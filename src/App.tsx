@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
-  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -11,19 +10,26 @@ import {
   type User,
 } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
-import { EmailVerificationView } from './components/EmailVerificationView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
 import { RoleOnboardingView } from './components/RoleOnboardingView';
 import { ParentWorkspace } from './components/parent/ParentWorkspace';
 import { StudentWorkspace } from './components/student/StudentWorkspace';
+import { auth, checkCurrentDomainAuthorizedForOAuth, googleProvider } from './firebase';
 import { useTheme } from './hooks/useTheme';
-import { auth, googleProvider } from './firebase';
+import {
+  markAllNotificationsRead,
+  markNotificationRead,
+  subscribeNotifications,
+  type NotificationRecord,
+} from './services/communicationService';
 import {
   fetchParentStudentLinks,
   issueParentLinkCode,
   saveStudentRoleOnly,
   submitStudentLinkWithCode,
+  subscribeParentStudentLinks,
+  syncStudentGradeLevelToLinks,
   updateLinkStatus,
   type GeneratedLinkCodeResult,
   type ParentStudentLink,
@@ -56,9 +62,9 @@ function extractAuthErrorCode(error: unknown): string {
 function AppShell() {
   const { theme, toggleTheme } = useTheme();
   const [authReady, setAuthReady] = useState(false);
-  const [unverifiedUser, setUnverifiedUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [googleAuthAvailable, setGoogleAuthAvailable] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authInfo, setAuthInfo] = useState<string | null>(null);
 
@@ -76,7 +82,10 @@ function AppShell() {
   const [linksLoading, setLinksLoading] = useState(false);
   const [linksError, setLinksError] = useState<string | null>(null);
 
+  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+
   const pendingFreshLoginRef = useRef(false);
+  const signingUpWithProfileUpdateRef = useRef(false);
 
   const loadSessions = useCallback(async (uid: string) => {
     setSessionsLoading(true);
@@ -109,7 +118,6 @@ function AppShell() {
     async (firebaseUser: User, recordSession: boolean) => {
       try {
         const syncedProfile = await syncAuthenticatedUserAndSession(firebaseUser, recordSession);
-        setUnverifiedUser(null);
         setProfile(syncedProfile);
         setOnboardingCompleted(Boolean(syncedProfile.role));
         setAuthError(null);
@@ -126,60 +134,87 @@ function AppShell() {
   );
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(
-      auth,
-      (firebaseUser) => {
-        void (async () => {
-          try {
-            if (!firebaseUser) {
-              setUnverifiedUser(null);
-              setProfile(null);
-              setOnboardingCompleted(false);
-              setGeneratedCode(null);
-              setSubmittedLink(null);
-              setSessions([]);
-              setLinks([]);
-              return;
-            }
+    let active = true;
+    void checkCurrentDomainAuthorizedForOAuth().then((isAllowed) => {
+      if (active) {
+        setGoogleAuthAvailable(isAllowed);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-            const providerIds = firebaseUser.providerData.map((p) => p.providerId);
-            const supportedProvider = getSupportedAuthProvider(providerIds);
+  useEffect(() => {
+    let active = true;
 
-            if (!supportedProvider) {
-              await signOut(auth);
-              setUnverifiedUser(null);
-              setProfile(null);
-              setSessions([]);
-              setAuthError(formatAuthErrorArabic('unsupported-provider'));
-              return;
-            }
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      try {
+        if (!active) return;
 
-            if (!isAllowedAuthUser(providerIds, firebaseUser.emailVerified)) {
-              setProfile(null);
-              setSessions([]);
-              setUnverifiedUser(firebaseUser);
-              return;
-            }
+        if (!firebaseUser) {
+          setProfile(null);
+          setOnboardingCompleted(false);
+          setGeneratedCode(null);
+          setSubmittedLink(null);
+          setSessions([]);
+          setLinks([]);
+          setNotifications([]);
+          return;
+        }
 
-            const recordSession = pendingFreshLoginRef.current;
-            pendingFreshLoginRef.current = false;
+        if (signingUpWithProfileUpdateRef.current) {
+          return;
+        }
 
-            await hydrateVerifiedUser(firebaseUser, recordSession);
-          } catch (error) {
-            setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
-          } finally {
-            setAuthReady(true);
-          }
-        })();
-      },
-      (error) => {
-        setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
-        setAuthReady(true);
-      },
-    );
+        const providerIds = firebaseUser.providerData.map((p) => p.providerId);
+        const supportedProvider = getSupportedAuthProvider(providerIds);
 
-    return unsubscribe;
+        if (!supportedProvider || !isAllowedAuthUser(providerIds, firebaseUser.emailVerified)) {
+          await signOut(auth);
+          setProfile(null);
+          setSessions([]);
+          setAuthError(
+            formatAuthErrorArabic(
+              !supportedProvider ? 'auth/unsupported-provider' : 'auth/email-not-verified',
+            ),
+          );
+          return;
+        }
+
+        const recordSession = pendingFreshLoginRef.current;
+        pendingFreshLoginRef.current = false;
+
+        await hydrateVerifiedUser(firebaseUser, recordSession);
+      } catch (error) {
+        if (active) {
+          setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
+        }
+      } finally {
+        if (active) {
+          setAuthReady(true);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [hydrateVerifiedUser]);
+
+  useEffect(() => {
+    if (!profile?.uid) return;
+    const unsubNotifications = subscribeNotifications(profile.uid, setNotifications);
+    const unsubLinks = profile.role
+      ? subscribeParentStudentLinks(profile.uid, profile.role, setLinks)
+      : () => {};
+
+    return () => {
+      unsubNotifications();
+      unsubLinks();
+    };
+  }, [profile?.uid, profile?.role]);
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
@@ -188,10 +223,24 @@ function AppShell() {
     pendingFreshLoginRef.current = true;
 
     try {
-      await signInWithPopup(auth, googleProvider);
+      const result = await signInWithPopup(auth, googleProvider);
+      const providerIds = result.user.providerData.map((p) => p.providerId);
+      if (!isAllowedAuthUser(providerIds, result.user.emailVerified)) {
+        await signOut(auth);
+        setAuthError(formatAuthErrorArabic('auth/email-not-verified'));
+        pendingFreshLoginRef.current = false;
+      }
     } catch (error) {
       pendingFreshLoginRef.current = false;
-      setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
+      const code = extractAuthErrorCode(error);
+      if (code.toLowerCase().includes('unauthorized-domain')) {
+        setGoogleAuthAvailable(false);
+        setAuthError(
+          'تسجيل الدخول عبر Google غير متاح على هذا النطاق. يمكنك إنشاء حساب أو تسجيل الدخول بالبريد الإلكتروني وكلمة المرور أعلاه مباشرة.',
+        );
+      } else {
+        setAuthError(formatAuthErrorArabic(code));
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -218,12 +267,17 @@ function AppShell() {
     setAuthInfo(null);
     setIsSubmitting(true);
     pendingFreshLoginRef.current = true;
+    signingUpWithProfileUpdateRef.current = true;
 
     try {
-      const credential = await createUserWithEmailAndPassword(auth, email, password);
-      await updateProfile(credential.user, { displayName });
-      await sendEmailVerification(credential.user);
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName });
+      await cred.user.reload();
+      signingUpWithProfileUpdateRef.current = false;
+      pendingFreshLoginRef.current = false;
+      await hydrateVerifiedUser(auth.currentUser ?? cred.user, true);
     } catch (error) {
+      signingUpWithProfileUpdateRef.current = false;
       pendingFreshLoginRef.current = false;
       setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
     } finally {
@@ -245,30 +299,6 @@ function AppShell() {
       setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleCheckEmailVerified = async () => {
-    const current = auth.currentUser;
-    if (!current) return;
-
-    await current.reload();
-    await current.getIdToken(true);
-
-    if (!current.emailVerified) {
-      throw new Error('لم يتم تفعيل البريد الإلكتروني بعد. يرجى فتح رابط التفعيل في بريدك أولاً.');
-    }
-
-    await hydrateVerifiedUser(current, true);
-  };
-
-  const handleResendVerification = async () => {
-    const current = auth.currentUser;
-    if (!current) return;
-    try {
-      await sendEmailVerification(current);
-    } catch (error) {
-      throw new Error(formatAuthErrorArabic(extractAuthErrorCode(error)));
     }
   };
 
@@ -384,13 +414,13 @@ function AppShell() {
 
   const handleSignOut = async () => {
     await signOut(auth);
-    setUnverifiedUser(null);
     setProfile(null);
     setOnboardingCompleted(false);
     setGeneratedCode(null);
     setSubmittedLink(null);
     setSessions([]);
     setLinks([]);
+    setNotifications([]);
     setAuthError(null);
     setAuthInfo(null);
     setOnboardingError(null);
@@ -423,6 +453,9 @@ function AppShell() {
           }
         : prev,
     );
+    if (profile.role === 'student') {
+      void syncStudentGradeLevelToLinks(profile.uid, validGrade);
+    }
   };
 
   const handleDeleteSession = async (sessionId: string) => {
@@ -431,25 +464,28 @@ function AppShell() {
     setSessions((prev) => prev.filter((item) => item.sessionId !== sessionId));
   };
 
+  const handleMarkNotificationRead = async (notificationId: string) => {
+    if (!profile) return;
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n)),
+    );
+    await markNotificationRead(profile.uid, notificationId).catch(() => {});
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    if (!profile) return;
+    const unreadIds = notifications.filter((n) => !n.isRead).map((n) => n.id);
+    if (unreadIds.length === 0) return;
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    await markAllNotificationsRead(profile.uid, unreadIds).catch(() => {});
+  };
+
   if (!authReady) {
     return (
       <main className="min-h-screen bg-[#F4F7FB] dark:bg-[#0B1320] flex flex-col items-center justify-center gap-4 p-6">
         <Loader2 className="w-7 h-7 animate-spin text-[#174A7E] dark:text-[#60A5FA]" aria-hidden="true" />
         <p className="text-sm font-medium text-slate-600 dark:text-slate-300">جارٍ التحقق من الجلسة...</p>
       </main>
-    );
-  }
-
-  if (unverifiedUser && !profile) {
-    return (
-      <EmailVerificationView
-        email={unverifiedUser.email ?? ''}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onCheckVerified={handleCheckEmailVerified}
-        onResendVerification={handleResendVerification}
-        onSignOut={handleSignOut}
-      />
     );
   }
 
@@ -463,6 +499,7 @@ function AppShell() {
         onEmailSignUp={handleEmailSignUp}
         onResetPassword={handleResetPassword}
         isSubmitting={isSubmitting}
+        googleAuthAvailable={googleAuthAvailable}
         errorMessage={authError}
         infoMessage={authInfo}
         onDismissMessages={() => {
@@ -508,6 +545,9 @@ function AppShell() {
         links={links}
         linksLoading={linksLoading}
         linksError={linksError}
+        notifications={notifications}
+        onMarkNotificationRead={(id) => void handleMarkNotificationRead(id)}
+        onMarkAllNotificationsRead={() => void handleMarkAllNotificationsRead()}
         activeGeneratedCode={generatedCode}
         onGenerateNewParentCode={handleGenerateNewParentCode}
         onSubmitStudentCode={handleSubmitStudentCodeInPortal}
@@ -533,6 +573,9 @@ function AppShell() {
       links={links}
       linksLoading={linksLoading}
       linksError={linksError}
+      notifications={notifications}
+      onMarkNotificationRead={(id) => void handleMarkNotificationRead(id)}
+      onMarkAllNotificationsRead={() => void handleMarkAllNotificationsRead()}
       activeGeneratedCode={generatedCode}
       onGenerateNewParentCode={handleGenerateNewParentCode}
       onSubmitStudentCode={handleSubmitStudentCodeInPortal}
@@ -546,7 +589,34 @@ function AppShell() {
   );
 }
 
+const LazyDevLessonHelpPreview = import.meta.env.DEV
+  ? lazy(() =>
+      import('./dev/DevLessonHelpPreview').then((m) => ({
+        default: m.DevLessonHelpPreview,
+      })),
+    )
+  : null;
+
 export default function App() {
+  if (import.meta.env.DEV && LazyDevLessonHelpPreview && typeof window !== 'undefined') {
+    const devMode = new URLSearchParams(window.location.search).get('dev_help_preview');
+    if (devMode) {
+      return (
+        <ErrorBoundary>
+          <Suspense
+            fallback={
+              <main className="min-h-screen bg-[#F4F7FB] flex items-center justify-center p-6">
+                <Loader2 className="w-6 h-6 animate-spin text-[#174A7E]" aria-hidden="true" />
+              </main>
+            }
+          >
+            <LazyDevLessonHelpPreview mode={devMode} />
+          </Suspense>
+        </ErrorBoundary>
+      );
+    }
+  }
+
   return (
     <ErrorBoundary>
       <AppShell />

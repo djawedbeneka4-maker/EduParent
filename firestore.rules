@@ -34,8 +34,11 @@ service cloud.firestore {
 
     function isVerifiedUser() {
       return isSignedIn()
-        && request.auth.token.email_verified == true
-        && isAllowedProvider();
+        && isAllowedProvider()
+        && (
+          request.auth.token.firebase.sign_in_provider == 'password'
+          || request.auth.token.email_verified == true
+        );
     }
 
     function isOwner(userId) {
@@ -46,6 +49,24 @@ service cloud.firestore {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/parentStudentLinks/$(request.auth.uid + '_' + studentUid))
         && get(/databases/$(database)/documents/parentStudentLinks/$(request.auth.uid + '_' + studentUid)).data.status == 'approved';
+    }
+
+    function isLinkedPairWith(otherUid) {
+      return isVerifiedUser()
+        && (
+          exists(/databases/$(database)/documents/parentStudentLinks/$(request.auth.uid + '_' + otherUid))
+          || exists(/databases/$(database)/documents/parentStudentLinks/$(otherUid + '_' + request.auth.uid))
+        );
+    }
+
+    function isApprovedLinkParticipant(linkId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/parentStudentLinks/$(linkId))
+        && get(/databases/$(database)/documents/parentStudentLinks/$(linkId)).data.status == 'approved'
+        && (
+          get(/databases/$(database)/documents/parentStudentLinks/$(linkId)).data.parentUid == request.auth.uid
+          || get(/databases/$(database)/documents/parentStudentLinks/$(linkId)).data.studentUid == request.auth.uid
+        );
     }
 
     function isValidUserProfile(data, userId) {
@@ -178,6 +199,7 @@ service cloud.firestore {
           'studentUid',
           'studentName',
           'studentEmail',
+          'studentGradeLevel',
           'codeHashUsed',
           'status',
           'createdAt',
@@ -198,6 +220,7 @@ service cloud.firestore {
         && data.studentEmail is string
         && data.studentEmail.size() >= 3
         && data.studentEmail.size() <= 254
+        && (!('studentGradeLevel' in data) || (data.studentGradeLevel is string && data.studentGradeLevel.size() <= 60))
         && isValidCodeHash(data.codeHashUsed)
         && data.status is string
         && data.status in ['pending', 'approved', 'rejected', 'revoked']
@@ -320,6 +343,176 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidChatMessage(data, linkId, messageId) {
+      return data.keys().hasAll([
+          'messageId',
+          'linkId',
+          'parentUid',
+          'studentUid',
+          'senderUid',
+          'senderRole',
+          'body',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'messageId',
+          'linkId',
+          'parentUid',
+          'studentUid',
+          'senderUid',
+          'senderRole',
+          'body',
+          'readAt',
+          'createdAt'
+        ])
+        && isValidId(data.messageId)
+        && data.messageId == messageId
+        && isValidId(data.linkId)
+        && data.linkId == linkId
+        && isValidId(data.parentUid)
+        && isValidId(data.studentUid)
+        && data.studentUid != data.parentUid
+        && data.linkId == (data.parentUid + '_' + data.studentUid)
+        && isValidId(data.senderUid)
+        && (data.senderUid == data.parentUid || data.senderUid == data.studentUid)
+        && data.senderRole is string
+        && data.senderRole in ['parent', 'student']
+        && data.body is string
+        && data.body.size() >= 1
+        && data.body.size() <= 2000
+        && (!('readAt' in data) || data.readAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHelpRequest(data, linkId, requestId) {
+      return data.keys().hasAll([
+          'requestId',
+          'linkId',
+          'studentUid',
+          'parentUid',
+          'subjectId',
+          'subjectTitle',
+          'lessonId',
+          'lessonTitle',
+          'issueScope',
+          'question',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId',
+          'linkId',
+          'studentUid',
+          'parentUid',
+          'stageId',
+          'stageLabel',
+          'gradeLevel',
+          'subjectId',
+          'subjectTitle',
+          'unitTitle',
+          'lessonId',
+          'lessonTitle',
+          'issueScope',
+          'exerciseTitle',
+          'exerciseNumber',
+          'question',
+          'status',
+          'parentReply',
+          'repliedAt',
+          'resolvedAt',
+          'resolvedByUid',
+          'resolvedByRole',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.requestId)
+        && data.requestId == requestId
+        && isValidId(data.linkId)
+        && data.linkId == linkId
+        && isValidId(data.studentUid)
+        && isValidId(data.parentUid)
+        && data.studentUid != data.parentUid
+        && data.linkId == (data.parentUid + '_' + data.studentUid)
+        && (!('stageId' in data) || (data.stageId is string && data.stageId in ['primary', 'middle', 'secondary']))
+        && (!('stageLabel' in data) || (data.stageLabel is string && data.stageLabel.size() <= 40))
+        && (!('gradeLevel' in data) || (data.gradeLevel is string && data.gradeLevel.size() <= 60))
+        && isValidId(data.subjectId)
+        && data.subjectTitle is string
+        && data.subjectTitle.size() >= 1
+        && data.subjectTitle.size() <= 80
+        && (!('unitTitle' in data) || (data.unitTitle is string && data.unitTitle.size() <= 140))
+        && isValidId(data.lessonId)
+        && data.lessonTitle is string
+        && data.lessonTitle.size() >= 1
+        && data.lessonTitle.size() <= 140
+        && data.issueScope is string
+        && data.issueScope in ['lesson', 'exercise']
+        && (!('exerciseTitle' in data) || (data.exerciseTitle is string && data.exerciseTitle.size() <= 160))
+        && (!('exerciseNumber' in data) || (data.exerciseNumber is string && data.exerciseNumber.size() <= 32))
+        && data.question is string
+        && data.question.size() >= 1
+        && data.question.size() <= 1500
+        && data.status is string
+        && data.status in ['open', 'answered', 'resolved']
+        && (!('parentReply' in data) || (data.parentReply is string && data.parentReply.size() <= 2000))
+        && (!('repliedAt' in data) || data.repliedAt is timestamp)
+        && (!('resolvedAt' in data) || data.resolvedAt is timestamp)
+        && (!('resolvedByUid' in data) || isValidId(data.resolvedByUid))
+        && (!('resolvedByRole' in data) || (data.resolvedByRole is string && data.resolvedByRole in ['parent', 'student']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, userId, notificationId) {
+      return data.keys().hasAll([
+          'notificationId',
+          'userId',
+          'actorUid',
+          'type',
+          'title',
+          'body',
+          'isRead',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'notificationId',
+          'userId',
+          'actorUid',
+          'type',
+          'title',
+          'body',
+          'relatedId',
+          'isRead',
+          'createdAt'
+        ])
+        && isValidId(data.notificationId)
+        && data.notificationId == notificationId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && isValidId(data.actorUid)
+        && data.type is string
+        && data.type in [
+          'link_request',
+          'link_approved',
+          'link_rejected',
+          'link_revoked',
+          'lesson_needs_help',
+          'help_request',
+          'help_reply',
+          'chat_message'
+        ]
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.body is string
+        && data.body.size() >= 1
+        && data.body.size() <= 320
+        && (!('relatedId' in data) || (data.relatedId is string && data.relatedId.size() <= 128))
+        && data.isRead is bool
+        && data.createdAt is timestamp;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -384,8 +577,7 @@ service cloud.firestore {
           && isOwner(userId);
 
         allow list: if isValidId(userId)
-          && isOwner(userId)
-          && resource.data.uid == request.auth.uid;
+          && isOwner(userId);
 
         allow create: if isValidId(userId)
           && isValidId(sessionId)
@@ -421,7 +613,6 @@ service cloud.firestore {
           && (isOwner(userId) || isApprovedParentOf(userId));
 
         allow list: if isValidId(userId)
-          && resource.data.studentUid == userId
           && (isOwner(userId) || isApprovedParentOf(userId));
 
         allow create: if isValidId(userId)
@@ -453,6 +644,37 @@ service cloud.firestore {
             'issueReportedAt',
             'updatedAt'
           ]);
+
+        allow delete: if false;
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId);
+
+        allow create: if isValidId(userId)
+          && isValidId(notificationId)
+          && isVerifiedUser()
+          && isValidNotification(incoming(), userId, notificationId)
+          && incoming().actorUid == request.auth.uid
+          && incoming().isRead == false
+          && incoming().createdAt == request.time
+          && (userId == request.auth.uid || isLinkedPairWith(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(notificationId)
+          && isOwner(userId)
+          && isValidNotification(incoming(), userId, notificationId)
+          && incoming().notificationId == existing().notificationId
+          && incoming().userId == existing().userId
+          && incoming().actorUid == existing().actorUid
+          && incoming().type == existing().type
+          && incoming().title == existing().title
+          && incoming().body == existing().body
+          && incoming().createdAt == existing().createdAt
+          && incoming().isRead == true
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
 
         allow delete: if false;
       }
@@ -530,7 +752,6 @@ service cloud.firestore {
 
       allow update: if isVerifiedUser()
         && isValidId(linkId)
-        && existing().parentUid == request.auth.uid
         && isValidParentStudentLink(incoming(), linkId)
         && incoming().linkId == existing().linkId
         && incoming().parentUid == existing().parentUid
@@ -541,16 +762,134 @@ service cloud.firestore {
         && incoming().codeHashUsed == existing().codeHashUsed
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
         && (
-          (existing().status == 'pending' && incoming().status in ['approved', 'rejected'])
-          || (existing().status == 'approved' && incoming().status == 'revoked')
+          (
+            existing().parentUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && (
+              (existing().status == 'pending' && incoming().status in ['approved', 'rejected'])
+              || (existing().status == 'approved' && incoming().status == 'revoked')
+            )
+          )
+          || (
+            existing().studentUid == request.auth.uid
+            && existing().status in ['pending', 'approved']
+            && incoming().status == existing().status
+            && 'studentGradeLevel' in incoming()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['studentGradeLevel', 'updatedAt'])
+          )
         );
 
       allow delete: if isVerifiedUser()
         && isValidId(linkId)
         && existing().studentUid == request.auth.uid
         && existing().status in ['rejected', 'revoked'];
+
+      match /messages/{messageId} {
+        allow get: if isValidId(linkId)
+          && isValidId(messageId)
+          && isApprovedLinkParticipant(linkId);
+
+        allow list: if isValidId(linkId)
+          && isApprovedLinkParticipant(linkId);
+
+        allow create: if isValidId(linkId)
+          && isValidId(messageId)
+          && isApprovedLinkParticipant(linkId)
+          && isValidChatMessage(incoming(), linkId, messageId)
+          && incoming().parentUid == get(/databases/$(database)/documents/parentStudentLinks/$(linkId)).data.parentUid
+          && incoming().studentUid == get(/databases/$(database)/documents/parentStudentLinks/$(linkId)).data.studentUid
+          && incoming().senderUid == request.auth.uid
+          && incoming().senderRole == (request.auth.uid == incoming().parentUid ? 'parent' : 'student')
+          && !('readAt' in incoming())
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(linkId)
+          && isValidId(messageId)
+          && isApprovedLinkParticipant(linkId)
+          && isValidChatMessage(incoming(), linkId, messageId)
+          && existing().senderUid != request.auth.uid
+          && !('readAt' in existing())
+          && incoming().readAt == request.time
+          && incoming().messageId == existing().messageId
+          && incoming().linkId == existing().linkId
+          && incoming().parentUid == existing().parentUid
+          && incoming().studentUid == existing().studentUid
+          && incoming().senderUid == existing().senderUid
+          && incoming().senderRole == existing().senderRole
+          && incoming().body == existing().body
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['readAt']);
+
+        allow delete: if false;
+      }
+
+      match /helpRequests/{requestId} {
+        allow get: if isValidId(linkId)
+          && isValidId(requestId)
+          && isApprovedLinkParticipant(linkId);
+
+        allow list: if isValidId(linkId)
+          && isApprovedLinkParticipant(linkId);
+
+        allow create: if isValidId(linkId)
+          && isValidId(requestId)
+          && isApprovedLinkParticipant(linkId)
+          && isValidHelpRequest(incoming(), linkId, requestId)
+          && incoming().studentUid == get(/databases/$(database)/documents/parentStudentLinks/$(linkId)).data.studentUid
+          && incoming().parentUid == get(/databases/$(database)/documents/parentStudentLinks/$(linkId)).data.parentUid
+          && incoming().studentUid == request.auth.uid
+          && incoming().status == 'open'
+          && !('parentReply' in incoming())
+          && !('repliedAt' in incoming())
+          && !('resolvedAt' in incoming())
+          && !('resolvedByUid' in incoming())
+          && !('resolvedByRole' in incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(linkId)
+          && isValidId(requestId)
+          && isApprovedLinkParticipant(linkId)
+          && isValidHelpRequest(incoming(), linkId, requestId)
+          && existing().status != 'resolved'
+          && incoming().requestId == existing().requestId
+          && incoming().linkId == existing().linkId
+          && incoming().studentUid == existing().studentUid
+          && incoming().parentUid == existing().parentUid
+          && incoming().subjectId == existing().subjectId
+          && incoming().subjectTitle == existing().subjectTitle
+          && incoming().lessonId == existing().lessonId
+          && incoming().lessonTitle == existing().lessonTitle
+          && incoming().issueScope == existing().issueScope
+          && incoming().question == existing().question
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              existing().parentUid == request.auth.uid
+              && incoming().status == 'answered'
+              && 'parentReply' in incoming()
+              && incoming().parentReply.size() >= 1
+              && incoming().repliedAt == request.time
+              && !('resolvedAt' in incoming())
+              && !('resolvedByUid' in incoming())
+              && !('resolvedByRole' in incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['parentReply', 'status', 'repliedAt', 'updatedAt'])
+            )
+            || (
+              (existing().parentUid == request.auth.uid || existing().studentUid == request.auth.uid)
+              && existing().status in ['open', 'answered']
+              && incoming().status == 'resolved'
+              && incoming().resolvedAt == request.time
+              && incoming().resolvedByUid == request.auth.uid
+              && incoming().resolvedByRole == (request.auth.uid == existing().parentUid ? 'parent' : 'student')
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedAt', 'resolvedByUid', 'resolvedByRole', 'updatedAt'])
+            )
+          );
+
+        allow delete: if false;
+      }
     }
   }
 }

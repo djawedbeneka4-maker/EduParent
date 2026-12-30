@@ -6,11 +6,12 @@ import {
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
+  setDoc,
   Timestamp,
   updateDoc,
-  where,
   writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -22,8 +23,8 @@ import {
   sortSessionsDesc,
   type SupportedAuthProvider,
 } from '../utils/authRules';
-import { handleFirestoreError, OperationType } from '../utils/firestoreError';
 import { findGradeOption } from '../utils/curriculumCatalog';
+import { handleFirestoreError, OperationType } from '../utils/firestoreError';
 import type { AccountRole } from '../utils/linkCodes';
 
 export interface UserProfile {
@@ -60,9 +61,12 @@ export function timestampToMs(value: unknown, fallbackMs: number = Date.now()): 
     value &&
     typeof value === 'object' &&
     'toMillis' in value &&
-    typeof (value as { toMillis?: unknown }).toMillis === 'function'
+    typeof (value as { toMillis: unknown }).toMillis === 'function'
   ) {
     return (value as { toMillis: () => number }).toMillis();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
   }
   return fallbackMs;
 }
@@ -70,7 +74,7 @@ export function timestampToMs(value: unknown, fallbackMs: number = Date.now()): 
 function mapDocToProfile(data: Record<string, unknown>, uid: string): UserProfile {
   const now = Date.now();
   const providerId: SupportedAuthProvider =
-    data.providerId === 'password' ? 'password' : 'google.com';
+    data.providerId === 'google.com' ? 'google.com' : 'password';
   const role: AccountRole | undefined =
     data.role === 'parent' || data.role === 'student' ? data.role : undefined;
 
@@ -96,134 +100,100 @@ function mapDocToProfile(data: Record<string, unknown>, uid: string): UserProfil
   };
 }
 
-async function resolveCurrentTokenProvider(
-  user: User,
-  fallback: SupportedAuthProvider,
-): Promise<SupportedAuthProvider> {
-  try {
-    const tokenResult = await user.getIdTokenResult();
-    if (tokenResult.signInProvider === 'password' || tokenResult.signInProvider === 'google.com') {
-      return tokenResult.signInProvider;
-    }
-  } catch {
-    // Fallback to provider derived from providerData
-  }
-  return fallback;
-}
-
 export async function syncAuthenticatedUserAndSession(
   user: User,
   recordNewSession: boolean,
 ): Promise<UserProfile> {
-  const userPath = `users/${user.uid}`;
-  const userRef = doc(db, 'users', user.uid);
-
+  const providerIds = user.providerData.map((p) => p.providerId);
   const base = buildUserProfileBase({
     uid: user.uid,
     email: user.email,
     displayName: user.displayName,
     photoURL: user.photoURL,
     emailVerified: user.emailVerified,
-    providerIds: user.providerData.map((p) => p.providerId),
+    providerIds,
   });
 
-  const activeProvider = await resolveCurrentTokenProvider(user, base.providerId);
+  const userPath = `users/${base.uid}`;
+  const userRef = doc(db, 'users', base.uid);
 
   let existingSnap;
   try {
     existingSnap = await getDoc(userRef);
-  } catch (firstError) {
-    const msg = firstError instanceof Error ? firstError.message.toLowerCase() : '';
-    if (msg.includes('client is offline') || msg.includes('unavailable')) {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      try {
-        existingSnap = await getDoc(userRef);
-      } catch (retryError) {
-        handleFirestoreError(retryError, OperationType.GET, userPath);
-      }
-    } else {
-      handleFirestoreError(firstError, OperationType.GET, userPath);
-    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, userPath);
   }
+
+  const deviceLabel = formatDeviceLabel(
+    typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  );
 
   if (!existingSnap.exists()) {
-    const batch = writeBatch(db);
     const sessionId = generateSessionId();
-    const sessionRef = doc(db, 'users', user.uid, 'sessions', sessionId);
-    const deviceLabel = formatDeviceLabel(typeof navigator !== 'undefined' ? navigator.userAgent : '');
+    const sessionRef = doc(db, 'users', base.uid, 'sessions', sessionId);
+    const batch = writeBatch(db);
 
-    const profilePayload: Record<string, unknown> = {
+    batch.set(userRef, {
       uid: base.uid,
       email: base.email,
       displayName: base.displayName,
-      providerId: activeProvider,
+      photoURL: base.photoURL ?? '',
+      providerId: base.providerId,
       createdAt: serverTimestamp(),
       lastLoginAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    };
-    if (base.photoURL) {
-      profilePayload.photoURL = base.photoURL;
-    }
+    });
 
-    batch.set(userRef, profilePayload);
     batch.set(sessionRef, {
       sessionId,
       uid: base.uid,
-      providerId: activeProvider,
+      providerId: base.providerId,
       deviceLabel,
       createdAt: serverTimestamp(),
     });
 
     try {
       await batch.commit();
-      const freshSnap = await getDoc(userRef);
-      if (freshSnap.exists()) {
-        return mapDocToProfile(freshSnap.data() as Record<string, unknown>, user.uid);
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, userPath);
+      const createdSnap = await getDoc(userRef);
+      return mapDocToProfile((createdSnap.data() ?? {}) as Record<string, unknown>, base.uid);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, userPath);
     }
-
-    return mapDocToProfile(profilePayload, user.uid);
   }
+
+  const existingData = existingSnap.data() as Record<string, unknown>;
 
   if (recordNewSession) {
-    const batch = writeBatch(db);
     const sessionId = generateSessionId();
-    const sessionRef = doc(db, 'users', user.uid, 'sessions', sessionId);
-    const deviceLabel = formatDeviceLabel(typeof navigator !== 'undefined' ? navigator.userAgent : '');
+    const sessionRef = doc(db, 'users', base.uid, 'sessions', sessionId);
+    const batch = writeBatch(db);
 
-    const updatePayload: Record<string, unknown> = {
+    batch.update(userRef, {
       displayName: base.displayName,
       email: base.email,
+      photoURL: base.photoURL ?? (typeof existingData.photoURL === 'string' ? existingData.photoURL : ''),
       lastLoginAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    };
-    if (base.photoURL) {
-      updatePayload.photoURL = base.photoURL;
-    }
+    });
 
-    batch.update(userRef, updatePayload);
     batch.set(sessionRef, {
       sessionId,
       uid: base.uid,
-      providerId: activeProvider,
+      providerId: base.providerId,
       deviceLabel,
       createdAt: serverTimestamp(),
     });
 
     try {
       await batch.commit();
-      const updatedSnap = await getDoc(userRef);
-      if (updatedSnap.exists()) {
-        return mapDocToProfile(updatedSnap.data() as Record<string, unknown>, user.uid);
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, userPath);
+      const refreshedSnap = await getDoc(userRef);
+      return mapDocToProfile((refreshedSnap.data() ?? existingData) as Record<string, unknown>, base.uid);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, userPath);
     }
   }
 
-  return mapDocToProfile(existingSnap.data() as Record<string, unknown>, user.uid);
+  return mapDocToProfile(existingData, base.uid);
 }
 
 export async function updateUserPreferences(
@@ -245,8 +215,8 @@ export async function updateUserPreferences(
       bio: validation.data.bio,
       updatedAt: serverTimestamp(),
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, userPath);
   }
 
   return validation.data;
@@ -262,8 +232,8 @@ export async function updateUserGradeLevel(uid: string, gradeLevel: string): Pro
       gradeLevel: validGrade,
       updatedAt: serverTimestamp(),
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, userPath);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, userPath);
   }
 
   return validGrade;
@@ -271,25 +241,31 @@ export async function updateUserGradeLevel(uid: string, gradeLevel: string): Pro
 
 export async function fetchSignInSessions(uid: string): Promise<SignInSession[]> {
   const sessionsPath = `users/${uid}/sessions`;
+  const q = query(
+    collection(db, 'users', uid, 'sessions'),
+    orderBy('createdAt', 'desc'),
+    limit(25),
+  );
+
   try {
-    const q = query(collection(db, 'users', uid, 'sessions'), where('uid', '==', uid), limit(25));
     const snap = await getDocs(q);
-    const items: SignInSession[] = snap.docs.map((docSnap) => {
-      const data = docSnap.data() as Record<string, unknown>;
+    const items: SignInSession[] = snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
       const providerId: SupportedAuthProvider =
-        data.providerId === 'password' ? 'password' : 'google.com';
+        data.providerId === 'google.com' ? 'google.com' : 'password';
 
       return {
-        sessionId: typeof data.sessionId === 'string' ? data.sessionId : docSnap.id,
+        sessionId: typeof data.sessionId === 'string' ? data.sessionId : d.id,
         uid: typeof data.uid === 'string' ? data.uid : uid,
         providerId,
         deviceLabel: typeof data.deviceLabel === 'string' ? data.deviceLabel : 'متصفح ويب',
         createdAtMs: timestampToMs(data.createdAt, Date.now()),
       };
     });
+
     return sortSessionsDesc(items);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, sessionsPath);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, sessionsPath);
   }
 }
 
@@ -297,7 +273,12 @@ export async function deleteSignInSession(uid: string, sessionId: string): Promi
   const path = `users/${uid}/sessions/${sessionId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'sessions', sessionId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
+}
+
+export async function touchUserSessionNote(uid: string, sessionId: string): Promise<void> {
+  const ref = doc(db, 'users', uid, 'sessions', sessionId);
+  await setDoc(ref, {}, { merge: true });
 }
