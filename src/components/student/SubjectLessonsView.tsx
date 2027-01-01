@@ -263,7 +263,10 @@ export function SubjectLessonsView({
                 <h1 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white truncate">
                   {subject.title}
                 </h1>
-                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                <p
+                  data-clarity-mask="true"
+                  className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate"
+                >
                   {activeUnitGroup
                     ? activeUnitGroup.unitTitle
                     : studentLabel
@@ -317,7 +320,10 @@ export function SubjectLessonsView({
             </div>
 
             {studentLabel && (
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+              <span
+                data-clarity-mask="true"
+                className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate"
+              >
                 التلميذ: <strong className="text-[#0F172A] dark:text-white">{studentLabel}</strong>
               </span>
             )}
@@ -952,6 +958,7 @@ export function SubjectLessonsView({
 
                         <form
                           onSubmit={(e) => void handleSubmitDetailIssue(e)}
+                          data-clarity-mask="true"
                           className="pt-1 space-y-3"
                         >
                           {detailIssueScope === 'exercise' && (
@@ -1178,7 +1185,10 @@ export function SubjectLessonsView({
             </div>
 
             {issueIsExercise && (
-              <div className="space-y-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 p-3.5">
+              <div
+                data-clarity-mask="true"
+                className="space-y-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 p-3.5"
+              >
                 <div className="space-y-1.5">
                   <label
                     htmlFor="issue-exercise-title"
@@ -1217,7 +1227,7 @@ export function SubjectLessonsView({
               </div>
             )}
 
-            <div className="space-y-1.5">
+            <div data-clarity-mask="true" className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="issue-student-note"

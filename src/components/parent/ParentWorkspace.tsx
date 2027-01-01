@@ -24,6 +24,7 @@ import {
   shouldParentLoadCurriculum,
 } from '../../utils/parentCurriculum';
 import { canAccessPdf } from '../../utils/subscriptionPlans';
+import { trackClarityPage } from '../../utils/clarity';
 import { AccountPortal } from '../AccountPortal';
 import { ChatPanel } from '../shared/ChatPanel';
 import { HelpRequestsPanel } from '../shared/HelpRequestsPanel';
@@ -99,6 +100,14 @@ export function ParentWorkspace(props: ParentWorkspaceProps) {
       progressRetryAttemptRef.current = 0;
     }
   }, [approvedStudents, selectedStudentUid]);
+
+  useEffect(() => {
+    const viewPath =
+      activeTab === 'home' && activeSubjectId
+        ? '/app/parent/subject'
+        : `/app/parent/${activeTab}`;
+    trackClarityPage(viewPath, 'parent');
+  }, [activeTab, activeSubjectId]);
 
   const activeStudent = resolveLinkedStudentForParent(approvedStudents, selectedStudentUid);
   const hasLinkedStudent = shouldParentLoadCurriculum(activeStudent);

@@ -54,6 +54,7 @@ import {
   isAllowedAuthUser,
 } from './utils/authRules';
 import { findGradeOption } from './utils/curriculumCatalog';
+import { initClarity, trackClarityPage } from './utils/clarity';
 import { getSyncRetryDelayMs, shouldRetryProgressListener } from './utils/lessonSync';
 import {
   getEffectivePlan,
@@ -208,6 +209,23 @@ function AppShell() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  useEffect(() => {
+    initClarity();
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    const roleTag = profile?.role === 'parent' ? 'parent' : profile?.role === 'student' ? 'student' : 'guest';
+    if (profile && (!onboardingCompleted || !profile.role)) {
+      trackClarityPage('/onboarding', roleTag);
+      return;
+    }
+    if (route === 'app' && profile?.role) {
+      return;
+    }
+    trackClarityPage(routeToPath(route), roleTag);
+  }, [authReady, route, profile, onboardingCompleted]);
 
   const loadSessions = useCallback(async (uid: string) => {
     setSessionsLoading(true);

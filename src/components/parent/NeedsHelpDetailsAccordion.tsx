@@ -164,6 +164,7 @@ export function NeedsHelpLessonDetailsBody({
               ملاحظة التلميذ
             </dt>
             <dd
+              data-clarity-mask="true"
               className={`text-xs leading-relaxed break-words ${
                 hasCustomNote
                   ? 'font-medium text-[#0F172A] dark:text-slate-100'
@@ -309,7 +310,10 @@ export function NeedsHelpDetailsSection({
             <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" aria-hidden="true" />
             <span>تفاصيل الدروس والتمارين التي لم يفهمها التلميذ</span>
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p
+            data-clarity-mask="true"
+            className="text-xs text-slate-500 dark:text-slate-400"
+          >
             {hasLinkedStudent
               ? studentName
                 ? `اضغط على السهم بجانب أي مادة أو درس لفتح تفاصيل صعوبات ${studentName}`

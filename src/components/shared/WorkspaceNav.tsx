@@ -104,7 +104,10 @@ export function WorkspaceNav({
               <span className="block text-[15px] sm:text-base font-bold tracking-tight text-[#0F172A] dark:text-white whitespace-nowrap">
                 EduParent
               </span>
-              <span className="hidden lg:block text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate max-w-[160px]">
+              <span
+                data-clarity-mask="true"
+                className="hidden lg:block text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate max-w-[160px]"
+              >
                 {headerBadgeText || (role === 'parent' ? 'مساحة ولي الأمر' : 'مساحة التلميذ')}
               </span>
             </div>
@@ -177,6 +180,7 @@ export function WorkspaceNav({
                   <div
                     role="dialog"
                     aria-label="قائمة الإشعارات"
+                    data-clarity-mask="true"
                     className="fixed sm:absolute left-3 right-3 sm:left-0 sm:right-auto top-16 sm:top-auto sm:mt-2 sm:w-88 rounded-2xl bg-white dark:bg-[#0F172A] text-[#0F172A] dark:text-slate-100 border border-slate-200 dark:border-slate-800 shadow-xl p-4 z-50 space-y-3"
                   >
                     <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5 gap-2">
@@ -288,6 +292,7 @@ export function WorkspaceNav({
               type="button"
               onClick={() => onSelectTab('account')}
               aria-label="الانتقال إلى حسابي"
+              data-clarity-mask="true"
               className="flex items-center gap-2.5 text-right cursor-pointer group rounded-xl p-0.5 sm:px-1.5 sm:py-1 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E]"
             >
               <div className="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-[#174A7E] text-white font-bold text-xs flex items-center justify-center shrink-0">

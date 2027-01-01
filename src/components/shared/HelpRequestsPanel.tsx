@@ -631,6 +631,7 @@ export function HelpRequestsPanel({
 
   return (
     <main
+      data-clarity-mask="true"
       className={
         embeddedInWorkspace
           ? 'text-[#0F172A] dark:text-slate-100 flex flex-col'

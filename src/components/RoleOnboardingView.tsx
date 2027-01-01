@@ -166,7 +166,10 @@ export function RoleOnboardingView({
             >
               هل أنت ولي أمر أم تلميذ؟
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            <p
+              data-clarity-mask="true"
+              className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed"
+            >
               أهلاً {userName}، اختر نوع حسابك لتجهيز تجربتك داخل المنصة.
             </p>
           </div>
@@ -266,7 +269,10 @@ export function RoleOnboardingView({
                     <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                       رمز الربط الخاص بك كولي أمر
                     </p>
-                    <div className="flex items-center justify-center gap-2 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
+                    <div
+                      data-clarity-mask="true"
+                      className="flex items-center justify-center gap-2 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800"
+                    >
                       <span
                         dir="ltr"
                         className="font-mono text-2xl font-bold tracking-wider text-[#174A7E] dark:text-blue-400 select-all"
@@ -337,7 +343,10 @@ export function RoleOnboardingView({
                     />
                     <div className="space-y-1 text-xs sm:text-sm">
                       <p className="font-semibold">تم إرسال طلب الربط بنجاح</p>
-                      <p className="text-emerald-900 dark:text-emerald-300">
+                      <p
+                        data-clarity-mask="true"
+                        className="text-emerald-900 dark:text-emerald-300"
+                      >
                         طلبك بانتظار موافقة ولي الأمر ({submittedLink.parentName}) — المستوى:{' '}
                         <span className="font-semibold">{selectedGradeLevel}</span>.
                       </p>
@@ -440,6 +449,7 @@ export function RoleOnboardingView({
                         id="parent-link-code"
                         type="text"
                         dir="ltr"
+                        data-clarity-mask="true"
                         value={parentCodeInput}
                         onChange={(e) => setParentCodeInput(e.target.value.toUpperCase())}
                         placeholder="XXXX-XXXX"

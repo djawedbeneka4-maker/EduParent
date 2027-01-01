@@ -26,6 +26,7 @@ import {
   shouldRetryProgressListener,
 } from '../../utils/lessonSync';
 import { AccountPortal } from '../AccountPortal';
+import { trackClarityPage } from '../../utils/clarity';
 import { ChatPanel } from '../shared/ChatPanel';
 import { HelpRequestsPanel } from '../shared/HelpRequestsPanel';
 import { WorkspaceNav, type WorkspaceTab } from '../shared/WorkspaceNav';
@@ -87,6 +88,14 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
   const [progressSyncError, setProgressSyncError] = useState<string | null>(null);
   const [progressRetryKey, setProgressRetryKey] = useState(0);
   const progressRetryAttemptRef = useRef(0);
+
+  useEffect(() => {
+    const viewPath =
+      activeTab === 'home' && activeSubjectId
+        ? '/app/student/subject'
+        : `/app/student/${activeTab}`;
+    trackClarityPage(viewPath, 'student');
+  }, [activeTab, activeSubjectId]);
 
   useEffect(() => {
     let active = true;

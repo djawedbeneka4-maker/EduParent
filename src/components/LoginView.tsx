@@ -307,7 +307,12 @@ export function LoginView({
             </div>
           )}
 
-          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-4">
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            noValidate
+            data-clarity-mask="true"
+            className="space-y-4"
+          >
             {mode === 'register' && (
               <div className="space-y-1.5">
                 <label htmlFor="auth-name" className="block text-sm font-medium text-slate-800 dark:text-slate-200">

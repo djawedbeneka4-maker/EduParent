@@ -396,6 +396,7 @@ export function StudentDashboard({
                         ? 'bg-[#174A7E] text-white'
                         : 'bg-slate-100/80 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700'
                     }`}
+                    data-clarity-mask="true"
                   >
                     {student.studentName}
                   </button>
@@ -417,7 +418,10 @@ export function StudentDashboard({
                   <p className="text-xs font-semibold text-[#174A7E] dark:text-blue-400">
                     {welcomeSubtitle}
                   </p>
-                  <h1 className="text-xl sm:text-3xl font-bold text-[#0F172A] dark:text-white tracking-tight">
+                  <h1
+                    data-clarity-mask="true"
+                    className="text-xl sm:text-3xl font-bold text-[#0F172A] dark:text-white tracking-tight"
+                  >
                     {welcomeTitle}
                   </h1>
                 </div>

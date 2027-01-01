@@ -513,7 +513,10 @@ export function AccountPortal({
           </header>
         )}
 
-        <main className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-5 sm:pt-7 pb-10 space-y-6">
+        <main
+          data-clarity-mask="true"
+          className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-5 sm:pt-7 pb-10 space-y-6"
+        >
           {embeddedInWorkspace && (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <button
@@ -913,7 +916,10 @@ export function AccountPortal({
         </header>
       )}
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-5 sm:pt-7 pb-8 space-y-6">
+      <main
+        data-clarity-mask="true"
+        className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-5 sm:pt-7 pb-8 space-y-6"
+      >
         {embeddedInWorkspace && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
