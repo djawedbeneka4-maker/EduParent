@@ -1,0 +1,34 @@
+{
+  "storageVersion": 1,
+  "provider": "EduParent Managed Local Textbook Store",
+  "publiclyExposed": false,
+  "books": {
+    "2am_math": {
+      "bookId": "2am_math",
+      "fileName": "2am_math.pdf",
+      "totalPages": 191,
+      "byteSize": 62556993,
+      "sha256": "a6e3d8bf8d08e04bce32798e13881337327e1754d1d649afafc8de760c71224b",
+      "title": "الرياضيات — السنة الثانية متوسط",
+      "publisher": "الديوان الوطني للمطبوعات المدرسية (ONPS)"
+    },
+    "2am_arabic": {
+      "bookId": "2am_arabic",
+      "fileName": "2am_arabic.pdf",
+      "totalPages": 176,
+      "byteSize": 12203517,
+      "sha256": "3e887ded1ccd10f75d129122b0c222436f976a09a645b00a5f4c46f07c4aa75c",
+      "title": "اللغة العربية — السنة الثانية متوسط",
+      "publisher": "الديوان الوطني للمطبوعات المدرسية (ONPS)"
+    },
+    "5ap_math": {
+      "bookId": "5ap_math",
+      "fileName": "5ap_math.pdf",
+      "totalPages": 113,
+      "byteSize": 20013326,
+      "sha256": "cfbeb6dd10ccefe21629f3bf124785d25f1eb4fadace781bb9440c6a69649472",
+      "title": "الرياضيات — السنة الخامسة ابتدائي",
+      "publisher": "الديوان الوطني للمطبوعات المدرسية (ONPS)"
+    }
+  }
+}

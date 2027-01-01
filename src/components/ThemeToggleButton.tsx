@@ -37,7 +37,7 @@ export function ThemeToggleButton({
       ) : (
         <Moon className="w-4 h-4" aria-hidden="true" />
       )}
-      <span className="hidden sm:inline">{isDark ? 'فاتح' : 'داكن'}</span>
+      <span className="hidden lg:inline">{isDark ? 'فاتح' : 'داكن'}</span>
     </button>
   );
 }

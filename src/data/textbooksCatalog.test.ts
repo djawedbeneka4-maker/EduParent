@@ -41,7 +41,9 @@ test('all verified textbook page references point to existing books and valid pa
     assert.ok(pageRef.startPage >= 1 && pageRef.startPage <= pageRef.pageNumber);
     assert.ok(pageRef.endPage >= pageRef.pageNumber && pageRef.endPage <= book.totalPages);
   }
-  assert.ok(TEXTBOOK_BOOKS.every((b) => b.pdfUrl.startsWith('https://')));
+  assert.ok(TEXTBOOK_BOOKS.every((b) => !('pdfUrl' in b)));
+  assert.ok(TEXTBOOK_BOOKS.every((b) => !b.sourcePageUrl.includes('eddirasa.com')));
+  assert.ok(TEXTBOOK_BOOKS.every((b) => b.totalPages > 0 && b.verified));
 });
 
 test('resolves 2AM arabic and 5AP math verified lessons accurately', () => {

@@ -1,6 +1,7 @@
 import type { ParentStudentLink } from '../services/linkService';
 import { ALGERIA_2AM_GRADE_LEVEL, type LessonProgressRecord } from './curriculum';
 import { detectGradeLevelFromProgressRecords, findGradeOption } from './curriculumCatalog';
+import { resolvePreferredGradeLevelWithProgress } from './lessonSync';
 
 export function getApprovedLinkedStudents(
   links: readonly ParentStudentLink[],
@@ -46,6 +47,8 @@ export function shouldParentLoadCurriculum(activeStudent: ParentStudentLink | nu
 /**
  * Returns the curriculum grade level exclusively for an approved linked student.
  * Returns null when no linked student is active so the parent never sees any unlinked curriculum.
+ * If the link's cached studentGradeLevel is stale relative to newer progress records written in
+ * another grade, prefers the grade detected from the student's latest progress records.
  */
 export function resolveLinkedStudentGradeLevel(params: {
   activeStudent: ParentStudentLink | null;
@@ -56,16 +59,25 @@ export function resolveLinkedStudentGradeLevel(params: {
     return null;
   }
 
-  if (activeStudent?.studentGradeLevel && activeStudent.studentGradeLevel.trim()) {
-    return findGradeOption(activeStudent.studentGradeLevel).gradeLevel;
-  }
+  const normalizedLinkGrade =
+    activeStudent?.studentGradeLevel && activeStudent.studentGradeLevel.trim()
+      ? findGradeOption(activeStudent.studentGradeLevel).gradeLevel
+      : undefined;
 
-  const inferred = detectGradeLevelFromProgressRecords([...progressRecords]);
-  if (inferred) {
-    return inferred;
-  }
+  const mutableRecords = [...progressRecords];
+  const inferred = detectGradeLevelFromProgressRecords(mutableRecords);
+  const latestProgressUpdatedAtMs = mutableRecords.reduce(
+    (max, rec) => (rec.updatedAtMs > max ? rec.updatedAtMs : max),
+    0,
+  );
 
-  return ALGERIA_2AM_GRADE_LEVEL;
+  return resolvePreferredGradeLevelWithProgress({
+    linkGradeLevel: normalizedLinkGrade,
+    linkUpdatedAtMs: activeStudent?.updatedAtMs ?? 0,
+    inferredGradeLevel: inferred,
+    latestProgressUpdatedAtMs,
+    fallbackGradeLevel: ALGERIA_2AM_GRADE_LEVEL,
+  });
 }
 
 export function revokeLinkInList(

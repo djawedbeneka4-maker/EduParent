@@ -14,6 +14,9 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
 import { RoleOnboardingView } from './components/RoleOnboardingView';
 import { ParentWorkspace } from './components/parent/ParentWorkspace';
+import { LandingPage } from './components/public/LandingPage';
+import { PlanDetailPage } from './components/public/PlanDetailPage';
+import { PricingPage } from './components/public/PricingPage';
 import { StudentWorkspace } from './components/student/StudentWorkspace';
 import { auth, checkCurrentDomainAuthorizedForOAuth, googleProvider } from './firebase';
 import { useTheme } from './hooks/useTheme';
@@ -37,6 +40,8 @@ import {
 import {
   deleteSignInSession,
   fetchSignInSessions,
+  recordPlanSelection,
+  subscribeUserProfile,
   syncAuthenticatedUserAndSession,
   updateUserGradeLevel,
   updateUserPreferences,
@@ -48,6 +53,85 @@ import {
   getSupportedAuthProvider,
   isAllowedAuthUser,
 } from './utils/authRules';
+import { findGradeOption } from './utils/curriculumCatalog';
+import { getSyncRetryDelayMs, shouldRetryProgressListener } from './utils/lessonSync';
+import {
+  getEffectivePlan,
+  isPaidPlanId,
+  readSelectedPlanFromStorage,
+  resolvePricingPlanFromPath,
+  writeSelectedPlanToStorage,
+  type PlanId,
+} from './utils/subscriptionPlans';
+
+type AppRoute =
+  | 'landing'
+  | 'pricing'
+  | 'pricing-free'
+  | 'pricing-pro'
+  | 'pricing-premium'
+  | 'login'
+  | 'signup'
+  | 'app';
+
+function planToRoute(planId: PlanId): AppRoute {
+  switch (planId) {
+    case 'pro':
+      return 'pricing-pro';
+    case 'premium':
+      return 'pricing-premium';
+    default:
+      return 'pricing-free';
+  }
+}
+
+function routeToPlan(route: AppRoute): PlanId | null {
+  if (route === 'pricing-free') return 'free';
+  if (route === 'pricing-pro') return 'pro';
+  if (route === 'pricing-premium') return 'premium';
+  return null;
+}
+
+function pathToRoute(pathname: string): AppRoute {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  const planFromPath = resolvePricingPlanFromPath(normalized);
+  if (planFromPath) return planToRoute(planFromPath);
+  if (normalized === '/pricing') return 'pricing';
+  if (normalized === '/login') return 'login';
+  if (normalized === '/signup') return 'signup';
+  if (normalized === '/app') return 'app';
+  return 'landing';
+}
+
+function routeToPath(route: AppRoute): string {
+  switch (route) {
+    case 'pricing':
+      return '/pricing';
+    case 'pricing-free':
+      return '/pricing/free';
+    case 'pricing-pro':
+      return '/pricing/pro';
+    case 'pricing-premium':
+      return '/pricing/premium';
+    case 'login':
+      return '/login';
+    case 'signup':
+      return '/signup';
+    case 'app':
+      return '/app';
+    default:
+      return '/';
+  }
+}
+
+function isPricingRoute(route: AppRoute): boolean {
+  return (
+    route === 'pricing' ||
+    route === 'pricing-free' ||
+    route === 'pricing-pro' ||
+    route === 'pricing-premium'
+  );
+}
 
 function extractAuthErrorCode(error: unknown): string {
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
@@ -81,11 +165,49 @@ function AppShell() {
   const [links, setLinks] = useState<ParentStudentLink[]>([]);
   const [linksLoading, setLinksLoading] = useState(false);
   const [linksError, setLinksError] = useState<string | null>(null);
+  const [linksRetryKey, setLinksRetryKey] = useState(0);
 
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [route, setRoute] = useState<AppRoute>(() =>
+    typeof window !== 'undefined' ? pathToRoute(window.location.pathname) : 'landing',
+  );
+  const [selectedPlan, setSelectedPlan] = useState<PlanId | null>(() =>
+    readSelectedPlanFromStorage(),
+  );
 
   const pendingFreshLoginRef = useRef(false);
   const signingUpWithProfileUpdateRef = useRef(false);
+  const pendingNewSignUpPlanRef = useRef(false);
+  const explicitPublicRouteRef = useRef(isPricingRoute(route));
+  const linksRetryAttemptRef = useRef(0);
+  const gradeSelfHealKeyRef = useRef('');
+
+  const navigateTo = useCallback((nextRoute: AppRoute, replace = false) => {
+    explicitPublicRouteRef.current = nextRoute === 'landing' || isPricingRoute(nextRoute);
+    setRoute(nextRoute);
+    if (typeof window !== 'undefined') {
+      const nextPath = routeToPath(nextRoute);
+      if (window.location.pathname !== nextPath) {
+        if (replace) {
+          window.history.replaceState({}, '', nextPath);
+        } else {
+          window.history.pushState({}, '', nextPath);
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const next = pathToRoute(window.location.pathname);
+      explicitPublicRouteRef.current = next === 'landing' || isPricingRoute(next);
+      setRoute(next);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   const loadSessions = useCallback(async (uid: string) => {
     setSessionsLoading(true);
@@ -117,11 +239,44 @@ function AppShell() {
   const hydrateVerifiedUser = useCallback(
     async (firebaseUser: User, recordSession: boolean) => {
       try {
-        const syncedProfile = await syncAuthenticatedUserAndSession(firebaseUser, recordSession);
+        let syncedProfile = await syncAuthenticatedUserAndSession(firebaseUser, recordSession);
+
+        const storedPlan = readSelectedPlanFromStorage();
+        const isNewSignUp = pendingNewSignUpPlanRef.current;
+        pendingNewSignUpPlanRef.current = false;
+
+        if (storedPlan) {
+          const effectivePlan = getEffectivePlan(syncedProfile);
+          if (effectivePlan !== storedPlan && (isPaidPlanId(storedPlan) || isNewSignUp)) {
+            try {
+              const planResult = await recordPlanSelection(
+                firebaseUser.uid,
+                storedPlan,
+                syncedProfile,
+              );
+              syncedProfile = {
+                ...syncedProfile,
+                plan: planResult.plan,
+                requestedPlan: planResult.requestedPlan,
+                subscriptionStatus: planResult.subscriptionStatus,
+              };
+            } catch {
+              // Keep existing active plan if switching down is blocked by linked student count
+            }
+          }
+          writeSelectedPlanToStorage(null);
+          setSelectedPlan(null);
+        }
+
         setProfile(syncedProfile);
         setOnboardingCompleted(Boolean(syncedProfile.role));
         setAuthError(null);
         setAuthInfo(null);
+
+        if (!explicitPublicRouteRef.current) {
+          navigateTo('app', true);
+        }
+
         await loadSessions(firebaseUser.uid);
         if (syncedProfile.role) {
           await loadLinks(firebaseUser.uid, syncedProfile.role);
@@ -130,7 +285,7 @@ function AppShell() {
         setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
       }
     },
-    [loadLinks, loadSessions],
+    [loadLinks, loadSessions, navigateTo],
   );
 
   useEffect(() => {
@@ -205,16 +360,87 @@ function AppShell() {
 
   useEffect(() => {
     if (!profile?.uid) return;
+    let active = true;
+    let retryTimer: number | null = null;
+    const unsubProfile = subscribeUserProfile(profile.uid, (nextProfile) => {
+      if (!active) return;
+      setProfile((prev) => {
+        if (!prev || prev.uid !== nextProfile.uid) return nextProfile;
+        if (
+          prev.plan === nextProfile.plan &&
+          prev.requestedPlan === nextProfile.requestedPlan &&
+          prev.subscriptionStatus === nextProfile.subscriptionStatus &&
+          prev.approvedStudentCount === nextProfile.approvedStudentCount &&
+          prev.role === nextProfile.role &&
+          prev.gradeLevel === nextProfile.gradeLevel
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          plan: nextProfile.plan,
+          requestedPlan: nextProfile.requestedPlan,
+          subscriptionStatus: nextProfile.subscriptionStatus,
+          approvedStudentCount: nextProfile.approvedStudentCount,
+          lastCountLinkId: nextProfile.lastCountLinkId,
+          role: nextProfile.role ?? prev.role,
+          gradeLevel: nextProfile.gradeLevel ?? prev.gradeLevel,
+          updatedAtMs: nextProfile.updatedAtMs,
+        };
+      });
+    });
     const unsubNotifications = subscribeNotifications(profile.uid, setNotifications);
     const unsubLinks = profile.role
-      ? subscribeParentStudentLinks(profile.uid, profile.role, setLinks)
+      ? subscribeParentStudentLinks(
+          profile.uid,
+          profile.role,
+          (nextLinks) => {
+            if (!active) return;
+            linksRetryAttemptRef.current = 0;
+            setLinksError(null);
+            setLinks(nextLinks);
+          },
+          () => {
+            if (!active) return;
+            setLinksError('تعذّرت مزامنة حالة الربط العائلي مؤقتاً.');
+            const attempt = linksRetryAttemptRef.current;
+            if (shouldRetryProgressListener(attempt)) {
+              linksRetryAttemptRef.current = attempt + 1;
+              retryTimer = window.setTimeout(() => {
+                if (active) {
+                  setLinksRetryKey((prev) => prev + 1);
+                }
+              }, getSyncRetryDelayMs(attempt));
+            }
+          },
+        )
       : () => {};
 
     return () => {
+      active = false;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+      unsubProfile();
       unsubNotifications();
       unsubLinks();
     };
-  }, [profile?.uid, profile?.role]);
+  }, [profile?.uid, profile?.role, linksRetryKey]);
+
+  useEffect(() => {
+    if (!profile?.uid || profile.role !== 'student' || links.length === 0) return;
+    const studentGrade = findGradeOption(profile.gradeLevel).gradeLevel;
+    const hasStaleActiveLink = links.some(
+      (link) =>
+        (link.status === 'approved' || link.status === 'pending') &&
+        link.studentGradeLevel !== studentGrade,
+    );
+    if (!hasStaleActiveLink) return;
+    const healKey = `${profile.uid}:${studentGrade}:${links.map((l) => `${l.linkId}=${l.studentGradeLevel ?? ''}`).join(',')}`;
+    if (gradeSelfHealKeyRef.current === healKey) return;
+    gradeSelfHealKeyRef.current = healKey;
+    void syncStudentGradeLevelToLinks(profile.uid, studentGrade);
+  }, [profile?.uid, profile?.role, profile?.gradeLevel, links]);
 
   const handleGoogleSignIn = async () => {
     setAuthError(null);
@@ -268,6 +494,7 @@ function AppShell() {
     setIsSubmitting(true);
     pendingFreshLoginRef.current = true;
     signingUpWithProfileUpdateRef.current = true;
+    pendingNewSignUpPlanRef.current = true;
 
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, password);
@@ -279,6 +506,7 @@ function AppShell() {
     } catch (error) {
       signingUpWithProfileUpdateRef.current = false;
       pendingFreshLoginRef.current = false;
+      pendingNewSignUpPlanRef.current = false;
       setAuthError(formatAuthErrorArabic(extractAuthErrorCode(error)));
     } finally {
       setIsSubmitting(false);
@@ -402,6 +630,7 @@ function AppShell() {
     linkId: string,
     nextStatus: 'approved' | 'rejected' | 'revoked',
   ) => {
+    const previousLink = links.find((item) => item.linkId === linkId);
     await updateLinkStatus(linkId, nextStatus);
     setLinks((prev) =>
       prev.map((item) =>
@@ -410,6 +639,59 @@ function AppShell() {
           : item,
       ),
     );
+    if (profile?.role === 'parent' && previousLink) {
+      const delta =
+        previousLink.status === 'pending' && nextStatus === 'approved'
+          ? 1
+          : previousLink.status === 'approved' && nextStatus === 'revoked'
+            ? -1
+            : 0;
+      if (delta !== 0) {
+        setProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                approvedStudentCount: Math.max(0, (prev.approvedStudentCount ?? 0) + delta),
+              }
+            : prev,
+        );
+      }
+    }
+  };
+
+  const handlePublicSelectPlan = (planId: PlanId) => {
+    writeSelectedPlanToStorage(planId);
+    setSelectedPlan(planId);
+    setAuthError(null);
+    setAuthInfo(null);
+    navigateTo('signup');
+  };
+
+  const handleAuthenticatedSelectPlan = async (planId: PlanId) => {
+    if (!profile) {
+      handlePublicSelectPlan(planId);
+      return;
+    }
+    const effective = getEffectivePlan(profile);
+    if (effective === planId && profile.subscriptionStatus === 'active') {
+      navigateTo('app');
+      return;
+    }
+    const result = await recordPlanSelection(profile.uid, planId, profile);
+    setProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            plan: result.plan,
+            requestedPlan: result.requestedPlan,
+            subscriptionStatus: result.subscriptionStatus,
+            updatedAtMs: Date.now(),
+          }
+        : prev,
+    );
+    writeSelectedPlanToStorage(null);
+    setSelectedPlan(null);
+    navigateTo('app');
   };
 
   const handleSignOut = async () => {
@@ -424,6 +706,7 @@ function AppShell() {
     setAuthError(null);
     setAuthInfo(null);
     setOnboardingError(null);
+    navigateTo('landing', true);
   };
 
   const handleSavePreferences = async (input: { nickname: string; bio: string }) => {
@@ -454,7 +737,7 @@ function AppShell() {
         : prev,
     );
     if (profile.role === 'student') {
-      void syncStudentGradeLevelToLinks(profile.uid, validGrade);
+      await syncStudentGradeLevelToLinks(profile.uid, validGrade);
     }
   };
 
@@ -490,22 +773,117 @@ function AppShell() {
   }
 
   if (!profile) {
+    const publicDetailPlanId = routeToPlan(route);
+    if (publicDetailPlanId) {
+      return (
+        <PlanDetailPage
+          planId={publicDetailPlanId}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          isAuthenticated={false}
+          onSelectPlan={handlePublicSelectPlan}
+          onNavigateLanding={() => navigateTo('landing')}
+          onNavigatePricing={() => navigateTo('pricing')}
+          onNavigatePlan={(target) => navigateTo(planToRoute(target))}
+          onNavigateLogin={() => navigateTo('login')}
+        />
+      );
+    }
+
+    if (route === 'pricing') {
+      return (
+        <PricingPage
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          isAuthenticated={false}
+          onSelectPlan={handlePublicSelectPlan}
+          onOpenPlanDetail={(target) => navigateTo(planToRoute(target))}
+          onNavigateLanding={() => navigateTo('landing')}
+          onNavigateLogin={() => navigateTo('login')}
+        />
+      );
+    }
+
+    if (route === 'login' || route === 'signup' || route === 'app') {
+      return (
+        <LoginView
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          initialMode={route === 'signup' ? 'register' : 'login'}
+          selectedPlan={selectedPlan}
+          onOpenLanding={() => navigateTo('landing')}
+          onOpenPricing={() => navigateTo('pricing')}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          onResetPassword={handleResetPassword}
+          isSubmitting={isSubmitting}
+          googleAuthAvailable={googleAuthAvailable}
+          errorMessage={authError}
+          infoMessage={authInfo}
+          onDismissMessages={() => {
+            setAuthError(null);
+            setAuthInfo(null);
+          }}
+        />
+      );
+    }
+
     return (
-      <LoginView
+      <LandingPage
         theme={theme}
         onToggleTheme={toggleTheme}
-        onGoogleSignIn={handleGoogleSignIn}
-        onEmailSignIn={handleEmailSignIn}
-        onEmailSignUp={handleEmailSignUp}
-        onResetPassword={handleResetPassword}
-        isSubmitting={isSubmitting}
-        googleAuthAvailable={googleAuthAvailable}
-        errorMessage={authError}
-        infoMessage={authInfo}
-        onDismissMessages={() => {
-          setAuthError(null);
-          setAuthInfo(null);
-        }}
+        isAuthenticated={false}
+        onNavigatePricing={() => navigateTo('pricing')}
+        onNavigateLogin={() => navigateTo('login')}
+      />
+    );
+  }
+
+  const authDetailPlanId = routeToPlan(route);
+  if (authDetailPlanId) {
+    return (
+      <PlanDetailPage
+        planId={authDetailPlanId}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        isAuthenticated={true}
+        currentProfile={profile}
+        onSelectPlan={handleAuthenticatedSelectPlan}
+        onNavigateLanding={() => navigateTo('landing')}
+        onNavigatePricing={() => navigateTo('pricing')}
+        onNavigatePlan={(target) => navigateTo(planToRoute(target))}
+        onNavigateLogin={() => navigateTo('app')}
+        onNavigateDashboard={() => navigateTo('app')}
+      />
+    );
+  }
+
+  if (route === 'pricing') {
+    return (
+      <PricingPage
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        isAuthenticated={true}
+        currentProfile={profile}
+        onSelectPlan={handleAuthenticatedSelectPlan}
+        onOpenPlanDetail={(target) => navigateTo(planToRoute(target))}
+        onNavigateLanding={() => navigateTo('landing')}
+        onNavigateLogin={() => navigateTo('app')}
+        onNavigateDashboard={() => navigateTo('app')}
+      />
+    );
+  }
+
+  if (route === 'landing') {
+    return (
+      <LandingPage
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        isAuthenticated={true}
+        onNavigatePricing={() => navigateTo('pricing')}
+        onNavigateLogin={() => navigateTo('app')}
+        onNavigateDashboard={() => navigateTo('app')}
       />
     );
   }
@@ -558,6 +936,8 @@ function AppShell() {
         onDeleteSession={handleDeleteSession}
         onRefreshSessions={() => loadSessions(profile.uid)}
         onSignOut={handleSignOut}
+        onOpenPricing={() => navigateTo('pricing')}
+        onOpenLanding={() => navigateTo('landing')}
       />
     );
   }
@@ -585,6 +965,8 @@ function AppShell() {
       onDeleteSession={handleDeleteSession}
       onRefreshSessions={() => loadSessions(profile.uid)}
       onSignOut={handleSignOut}
+      onOpenPricing={() => navigateTo('pricing')}
+      onOpenLanding={() => navigateTo('landing')}
     />
   );
 }

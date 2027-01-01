@@ -11,7 +11,6 @@ export interface TextbookBookEntry {
   title: string;
   publisher: string;
   editionLabel: string;
-  pdfUrl: string;
   sourcePageUrl: string;
   totalPages: number;
   verified: boolean;
@@ -56,8 +55,7 @@ export const TEXTBOOK_BOOKS: readonly TextbookBookEntry[] = [
     title: 'الرياضيات — السنة الثانية متوسط',
     publisher: 'الديوان الوطني للمطبوعات المدرسية (ONPS)',
     editionLabel: 'الطبعة الرسمية — الجيل الثاني',
-    pdfUrl: 'https://eddirasa.com/wp-content/uploads/2017/09/book-maths-2am-2g-pdf.pdf',
-    sourcePageUrl: 'https://eddirasa.com/ens-moyen/second-year/books-2am/',
+    sourcePageUrl: 'EduParent Managed Textbook Archive (storage/textbooks/2am_math.pdf)',
     totalPages: 191,
     verified: true,
   },
@@ -70,8 +68,7 @@ export const TEXTBOOK_BOOKS: readonly TextbookBookEntry[] = [
     title: 'اللغة العربية — السنة الثانية متوسط',
     publisher: 'الديوان الوطني للمطبوعات المدرسية (ONPS)',
     editionLabel: 'الطبعة الرسمية — الجيل الثاني',
-    pdfUrl: 'https://eddirasa.com/wp-content/uploads/2017/10/book-arabic-2am-2g-pdf.pdf',
-    sourcePageUrl: 'https://eddirasa.com/ens-moyen/second-year/books-2am/',
+    sourcePageUrl: 'EduParent Managed Textbook Archive (storage/textbooks/2am_arabic.pdf)',
     totalPages: 176,
     verified: true,
   },
@@ -84,9 +81,7 @@ export const TEXTBOOK_BOOKS: readonly TextbookBookEntry[] = [
     title: 'الرياضيات — السنة الخامسة ابتدائي',
     publisher: 'الديوان الوطني للمطبوعات المدرسية (ONPS)',
     editionLabel: 'الطبعة الرسمية — الجيل الثاني',
-    pdfUrl:
-      'https://eddirasa.com/wp-content/uploads/2015/02/كتاب-الرياضيات-للسنة-الخامسة-إبتدائي-الجيل-الثاني.pdf',
-    sourcePageUrl: 'https://eddirasa.com/',
+    sourcePageUrl: 'EduParent Managed Textbook Archive (storage/textbooks/5ap_math.pdf)',
     totalPages: 113,
     verified: true,
   },

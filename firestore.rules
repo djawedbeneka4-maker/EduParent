@@ -69,6 +69,28 @@ service cloud.firestore {
         );
     }
 
+    function hasActivePaidPlan(data) {
+      return 'plan' in data
+        && data.plan in ['pro', 'premium']
+        && 'subscriptionStatus' in data
+        && data.subscriptionStatus == 'active';
+    }
+
+    function hasActivePremiumPlan(data) {
+      return 'plan' in data
+        && data.plan == 'premium'
+        && 'subscriptionStatus' in data
+        && data.subscriptionStatus == 'active';
+    }
+
+    function allowedMaxStudents(data) {
+      return hasActivePremiumPlan(data) ? 10 : 1;
+    }
+
+    function existingApprovedCount(data) {
+      return 'approvedStudentCount' in data ? data.approvedStudentCount : 0;
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'uid',
@@ -84,6 +106,11 @@ service cloud.firestore {
           'email',
           'displayName',
           'role',
+          'plan',
+          'requestedPlan',
+          'subscriptionStatus',
+          'approvedStudentCount',
+          'lastCountLinkId',
           'gradeLevel',
           'sectionName',
           'activeLinkCodeHash',
@@ -107,6 +134,11 @@ service cloud.firestore {
         && data.displayName.size() >= 1
         && data.displayName.size() <= 100
         && (!('role' in data) || (data.role is string && data.role in ['parent', 'student']))
+        && (!('plan' in data) || (data.plan is string && data.plan in ['free', 'pro', 'premium']))
+        && (!('requestedPlan' in data) || (data.requestedPlan is string && data.requestedPlan in ['pro', 'premium']))
+        && (!('subscriptionStatus' in data) || (data.subscriptionStatus is string && data.subscriptionStatus in ['active', 'pending_payment', 'inactive']))
+        && (!('approvedStudentCount' in data) || (data.approvedStudentCount is int && data.approvedStudentCount >= 0 && data.approvedStudentCount <= 10))
+        && (!('lastCountLinkId' in data) || isValidId(data.lastCountLinkId))
         && (!('gradeLevel' in data) || (data.gradeLevel is string && data.gradeLevel.size() <= 60))
         && (!('sectionName' in data) || (data.sectionName is string && data.sectionName.size() <= 40))
         && (!('activeLinkCodeHash' in data) || isValidCodeHash(data.activeLinkCodeHash))
@@ -522,6 +554,14 @@ service cloud.firestore {
         && isValidUserProfile(incoming(), userId)
         && incoming().providerId == request.auth.token.firebase.sign_in_provider
         && !('role' in incoming())
+        && (!('plan' in incoming()) || incoming().plan == 'free')
+        && (!('approvedStudentCount' in incoming()) || incoming().approvedStudentCount == 0)
+        && !('lastCountLinkId' in incoming())
+        && (
+          !('subscriptionStatus' in incoming())
+          || (incoming().subscriptionStatus == 'active' && !('requestedPlan' in incoming()))
+          || (incoming().subscriptionStatus == 'pending_payment' && 'requestedPlan' in incoming() && incoming().requestedPlan in ['pro', 'premium'])
+        )
         && !('activeLinkCodeHash' in incoming())
         && !('activeLinkCodeExpiresAt' in incoming())
         && incoming().createdAt == request.time
@@ -543,6 +583,50 @@ service cloud.firestore {
           || (
             incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'bio', 'gradeLevel', 'sectionName', 'updatedAt'])
             && incoming().lastLoginAt == existing().lastLoginAt
+          )
+          || (
+            incoming().lastLoginAt == existing().lastLoginAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'requestedPlan', 'subscriptionStatus', 'updatedAt'])
+            && 'plan' in incoming()
+            && incoming().plan in ['free', 'pro', 'premium']
+            && 'subscriptionStatus' in incoming()
+            && (
+              (
+                incoming().subscriptionStatus == 'active'
+                && !('requestedPlan' in incoming())
+                && existingApprovedCount(existing()) <= allowedMaxStudents(incoming())
+              )
+              || (
+                !hasActivePaidPlan(existing())
+                && incoming().plan == 'free'
+                && incoming().subscriptionStatus == 'pending_payment'
+                && 'requestedPlan' in incoming()
+                && incoming().requestedPlan in ['pro', 'premium']
+              )
+            )
+          )
+          || (
+            'role' in existing()
+            && existing().role == 'parent'
+            && incoming().lastLoginAt == existing().lastLoginAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['approvedStudentCount', 'lastCountLinkId', 'updatedAt'])
+            && 'lastCountLinkId' in incoming()
+            && 'approvedStudentCount' in incoming()
+            && exists(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId))
+            && get(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.parentUid == userId
+            && (
+              (
+                get(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.status == 'pending'
+                && getAfter(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.status == 'approved'
+                && incoming().approvedStudentCount == existingApprovedCount(existing()) + 1
+                && incoming().approvedStudentCount <= allowedMaxStudents(existing())
+              )
+              || (
+                get(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.status == 'approved'
+                && getAfter(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.status == 'revoked'
+                && incoming().approvedStudentCount == (existingApprovedCount(existing()) > 0 ? existingApprovedCount(existing()) - 1 : 0)
+              )
+            )
           )
           || (
             !('role' in existing())
@@ -767,8 +851,20 @@ service cloud.firestore {
             existing().parentUid == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
             && (
-              (existing().status == 'pending' && incoming().status in ['approved', 'rejected'])
-              || (existing().status == 'approved' && incoming().status == 'revoked')
+              (existing().status == 'pending' && incoming().status == 'rejected')
+              || (
+                existing().status == 'pending'
+                && incoming().status == 'approved'
+                && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.lastCountLinkId == linkId
+                && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.approvedStudentCount == existingApprovedCount(get(/databases/$(database)/documents/users/$(existing().parentUid)).data) + 1
+                && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.approvedStudentCount <= allowedMaxStudents(get(/databases/$(database)/documents/users/$(existing().parentUid)).data)
+              )
+              || (
+                existing().status == 'approved'
+                && incoming().status == 'revoked'
+                && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.lastCountLinkId == linkId
+                && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.approvedStudentCount == (existingApprovedCount(get(/databases/$(database)/documents/users/$(existing().parentUid)).data) > 0 ? existingApprovedCount(get(/databases/$(database)/documents/users/$(existing().parentUid)).data) - 1 : 0)
+              )
             )
           )
           || (

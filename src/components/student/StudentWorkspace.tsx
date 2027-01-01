@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
-import { HelpCircle, Home, MessageSquare, User } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ThemeMode } from '../../hooks/useTheme';
 import type { NotificationRecord } from '../../services/communicationService';
 import type { GeneratedLinkCodeResult, ParentStudentLink } from '../../services/linkService';
 import {
   ensureInitialStudentProgressSeeded,
+  fetchStudentLessonProgress,
   loadOrSeedSubjects,
   setStudentLessonStatus,
   subscribeStudentLessonProgress,
@@ -20,13 +20,17 @@ import {
   type SubjectItem,
 } from '../../utils/curriculum';
 import { findGradeOption, getDefaultSubjectsForGrade } from '../../utils/curriculumCatalog';
+import {
+  formatLessonSyncErrorArabic,
+  getSyncRetryDelayMs,
+  shouldRetryProgressListener,
+} from '../../utils/lessonSync';
 import { AccountPortal } from '../AccountPortal';
 import { ChatPanel } from '../shared/ChatPanel';
 import { HelpRequestsPanel } from '../shared/HelpRequestsPanel';
+import { WorkspaceNav, type WorkspaceTab } from '../shared/WorkspaceNav';
 import { StudentDashboard } from './StudentDashboard';
 import { SubjectLessonsView } from './SubjectLessonsView';
-
-type StudentBottomTab = 'home' | 'chats' | 'help' | 'account';
 
 interface StudentWorkspaceProps {
   profile: UserProfile;
@@ -51,6 +55,8 @@ interface StudentWorkspaceProps {
   onDeleteSession: (sessionId: string) => Promise<void>;
   onRefreshSessions: () => Promise<void>;
   onSignOut: () => Promise<void>;
+  onOpenPricing?: () => void;
+  onOpenLanding?: () => void;
 }
 
 export function StudentWorkspace(props: StudentWorkspaceProps) {
@@ -63,10 +69,12 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
     onUpdateGradeLevel,
     theme,
     onToggleTheme,
+    onOpenPricing,
   } = props;
-  const activeGradeLevel = findGradeOption(profile.gradeLevel).gradeLevel;
+  const activeGradeOption = findGradeOption(profile.gradeLevel);
+  const activeGradeLevel = activeGradeOption.gradeLevel;
 
-  const [activeTab, setActiveTab] = useState<StudentBottomTab>('home');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('home');
   const [activeSubjectId, setActiveSubjectId] = useState<string | null>(null);
   const [focusedHelpRequestId, setFocusedHelpRequestId] = useState<string | null>(null);
 
@@ -76,6 +84,9 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
   const [subjectsLoading, setSubjectsLoading] = useState(true);
   const [changingGrade, setChangingGrade] = useState(false);
   const [progressById, setProgressById] = useState<Record<string, LessonProgressRecord>>({});
+  const [progressSyncError, setProgressSyncError] = useState<string | null>(null);
+  const [progressRetryKey, setProgressRetryKey] = useState(0);
+  const progressRetryAttemptRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -103,25 +114,65 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
     };
   }, [profile.uid, activeGradeLevel]);
 
+  const handleRetryProgressSync = useCallback(() => {
+    progressRetryAttemptRef.current = 0;
+    setProgressSyncError(null);
+    setProgressRetryKey((prev) => prev + 1);
+    void fetchStudentLessonProgress(profile.uid)
+      .then((map) => {
+        setProgressById(map);
+        setProgressSyncError(null);
+      })
+      .catch((err) => {
+        setProgressSyncError(formatLessonSyncErrorArabic(err, 'student'));
+      });
+  }, [profile.uid]);
+
   useEffect(() => {
     let active = true;
+    let retryTimer: number | null = null;
     const unsubscribe = subscribeStudentLessonProgress(
       profile.uid,
       (map) => {
-        if (active) {
-          setProgressById(map);
-        }
+        if (!active) return;
+        progressRetryAttemptRef.current = 0;
+        setProgressSyncError(null);
+        setProgressById(map);
       },
       (err) => {
+        if (!active) return;
         console.error('Lesson progress listener error:', err);
+        setProgressSyncError(formatLessonSyncErrorArabic(err, 'student'));
+        const attempt = progressRetryAttemptRef.current;
+        if (shouldRetryProgressListener(attempt)) {
+          progressRetryAttemptRef.current = attempt + 1;
+          retryTimer = window.setTimeout(() => {
+            if (active) {
+              setProgressRetryKey((prev) => prev + 1);
+            }
+          }, getSyncRetryDelayMs(attempt));
+        }
       },
     );
 
+    const handleOnline = () => {
+      if (!active) return;
+      progressRetryAttemptRef.current = 0;
+      setProgressSyncError(null);
+      setProgressRetryKey((prev) => prev + 1);
+    };
+
+    window.addEventListener('online', handleOnline);
+
     return () => {
       active = false;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+      window.removeEventListener('online', handleOnline);
       unsubscribe();
     };
-  }, [profile.uid]);
+  }, [profile.uid, progressRetryKey]);
 
   const activeSubject = subjects.find((s) => s.subjectId === activeSubjectId) ?? null;
 
@@ -205,16 +256,43 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F0F5FA] dark:bg-[#0B1320] transition-colors">
+    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#090F1A] transition-colors pb-20 md:pb-8">
+      <WorkspaceNav
+        profile={profile}
+        role="student"
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          setActiveTab(tab);
+          if (tab === 'home') {
+            setActiveSubjectId(null);
+          }
+        }}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        notifications={notifications}
+        links={links}
+        progressById={progressById}
+        onMarkNotificationRead={onMarkNotificationRead}
+        onMarkAllNotificationsRead={onMarkAllNotificationsRead}
+        onOpenHelpRequest={(reqId) => {
+          setFocusedHelpRequestId(reqId ?? null);
+          setActiveTab('help');
+        }}
+        headerBadgeText={activeGradeOption.shortLabel}
+      />
+
       {activeTab === 'home' && activeSubject && (
         <SubjectLessonsView
           subject={activeSubject}
           progressById={progressById}
+          syncError={progressSyncError}
+          onRetrySync={handleRetryProgressSync}
           theme={theme}
           onToggleTheme={onToggleTheme}
           onBack={() => setActiveSubjectId(null)}
           onToggleLesson={handleToggleLesson}
           onSelectLessonStatus={handleSelectLessonStatus}
+          embeddedInWorkspace={true}
         />
       )}
 
@@ -228,6 +306,8 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
           notifications={notifications}
           onMarkNotificationRead={onMarkNotificationRead}
           onMarkAllNotificationsRead={onMarkAllNotificationsRead}
+          syncError={progressSyncError}
+          onRetrySync={handleRetryProgressSync}
           theme={theme}
           onToggleTheme={onToggleTheme}
           activeGradeLevel={activeGradeLevel}
@@ -239,6 +319,7 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
             setFocusedHelpRequestId(reqId ?? null);
             setActiveTab('help');
           }}
+          embeddedInWorkspace={true}
         />
       )}
 
@@ -249,6 +330,7 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
           theme={theme}
           onToggleTheme={onToggleTheme}
           onOpenAccountTab={() => setActiveTab('account')}
+          embeddedInWorkspace={true}
         />
       )}
 
@@ -260,78 +342,16 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
           theme={theme}
           onToggleTheme={onToggleTheme}
           onOpenAccountTab={() => setActiveTab('account')}
+          onOpenPricing={onOpenPricing}
           focusedRequestId={focusedHelpRequestId}
           onClearFocusedRequest={() => setFocusedHelpRequestId(null)}
+          embeddedInWorkspace={true}
         />
       )}
 
       {activeTab === 'account' && (
-        <div className="pb-24">
-          <AccountPortal {...props} />
-        </div>
+        <AccountPortal {...props} embeddedInWorkspace={true} />
       )}
-
-      <nav
-        aria-label="التنقل الرئيسي للتلميذ"
-        className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-40"
-      >
-        <div className="mx-auto bg-white/95 dark:bg-[#131F31]/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 shadow-lg rounded-2xl p-1.5 flex items-center justify-around sm:justify-center gap-1 sm:gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('home');
-              setActiveSubjectId(null);
-            }}
-            className={`min-h-[42px] px-3 sm:px-5 py-2 rounded-xl flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              activeTab === 'home'
-                ? 'bg-[#174A7E] text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#101D30] dark:hover:text-white'
-            }`}
-          >
-            <Home className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>الرئيسية</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('chats')}
-            className={`min-h-[42px] px-3 sm:px-5 py-2 rounded-xl flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              activeTab === 'chats'
-                ? 'bg-[#174A7E] text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#101D30] dark:hover:text-white'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>المحادثات</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('help')}
-            className={`min-h-[42px] px-3 sm:px-5 py-2 rounded-xl flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              activeTab === 'help'
-                ? 'bg-[#174A7E] text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#101D30] dark:hover:text-white'
-            }`}
-          >
-            <HelpCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>المساعدة</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('account')}
-            className={`min-h-[42px] px-3 sm:px-5 py-2 rounded-xl flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              activeTab === 'account'
-                ? 'bg-[#174A7E] text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#101D30] dark:hover:text-white'
-            }`}
-          >
-            <User className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>حسابي</span>
-          </button>
-        </div>
-      </nav>
     </div>
   );
 }

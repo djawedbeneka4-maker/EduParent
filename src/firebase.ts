@@ -18,7 +18,9 @@ const firebaseConfig = {
 };
 
 const firestoreDatabaseId =
-  env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || defaultFirebaseConfig.firestoreDatabaseId;
+  env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
+  env.VITE_FIREBASE_DATABASE_ID ||
+  defaultFirebaseConfig.firestoreDatabaseId;
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 

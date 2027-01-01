@@ -122,46 +122,52 @@ export function RoleOnboardingView({
   };
 
   return (
-    <div className="min-h-screen bg-[#F0F5FA] dark:bg-[#0B1320] text-[#101D30] dark:text-slate-100 flex flex-col justify-between transition-colors">
-      <header className="w-full bg-gradient-to-l from-[#174A7E] to-[#101D30] dark:from-[#0F2745] dark:to-[#08101C] text-white px-5 pt-5 pb-12 rounded-b-[28px]">
-        <div className="max-w-lg mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <EduParentLogo className="w-10 h-10" />
-            <div className="min-w-0">
-              <p className="text-base font-bold tracking-tight text-white leading-tight truncate">
+    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#090F1A] text-[#0F172A] dark:text-slate-100 flex flex-col justify-between transition-colors">
+      <header className="w-full border-b border-slate-200/80 dark:border-slate-800/80 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#174A7E] flex items-center justify-center shrink-0">
+              <EduParentLogo className="w-7 h-7" />
+            </div>
+            <div className="min-w-0 leading-tight">
+              <span className="block text-base font-bold tracking-tight text-[#0F172A] dark:text-white truncate">
                 EduParent
-              </p>
-              <p className="text-xs text-blue-100/90 truncate">تعلم أفضل، متابعة أذكى</p>
+              </span>
+              <span className="hidden min-[380px]:block text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                إعداد الحساب الشخصي
+              </span>
             </div>
           </div>
+
           <div className="flex items-center gap-2 shrink-0">
-            <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="header" />
+            <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="surface" />
             <button
               type="button"
               onClick={() => void onSignOut()}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/12 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              aria-label="تسجيل الخروج"
+              className="min-h-[40px] px-2.5 min-[400px]:px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
             >
-              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>تسجيل الخروج</span>
+              <LogOut className="w-4 h-4 min-[400px]:w-3.5 min-[400px]:h-3.5" aria-hidden="true" />
+              <span className="hidden min-[400px]:inline">تسجيل الخروج</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="flex-1 flex items-start justify-center px-4 -mt-7 pb-8 sm:px-6">
+      <main className="flex-1 flex items-center justify-center px-3.5 py-8 sm:px-6 sm:py-12">
         <section
           aria-labelledby="role-heading"
-          className="w-full max-w-[520px] bg-white dark:bg-[#131F31] border border-slate-200/90 dark:border-slate-700/80 rounded-2xl p-6 sm:p-8 shadow-sm space-y-6"
+          className="w-full max-w-[540px] bg-white dark:bg-[#0F172A] border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 sm:p-8 shadow-sm space-y-6"
         >
           <div className="space-y-1.5 text-center">
             <h1
               id="role-heading"
-              className="text-2xl font-bold text-[#101D30] dark:text-white [text-wrap:balance]"
+              className="text-xl sm:text-2xl font-bold text-[#0F172A] dark:text-white [text-wrap:balance]"
             >
               هل أنت ولي أمر أم تلميذ؟
             </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              أهلاً {userName}، اختر نوع حسابك ومستواك الدراسي للمتابعة.
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              أهلاً {userName}، اختر نوع حسابك لتجهيز تجربتك داخل المنصة.
             </p>
           </div>
 
@@ -185,25 +191,30 @@ export function RoleOnboardingView({
               onClick={() => void handleChooseParent()}
               disabled={isProcessing || existingRole === 'student'}
               aria-pressed={selectedChoice === 'parent'}
-              className={`text-right p-4 rounded-xl border transition-colors cursor-pointer flex flex-col gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E] ${
+              className={`text-right p-4 sm:p-5 rounded-xl border transition-colors cursor-pointer flex flex-col gap-3 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E] ${
                 selectedChoice === 'parent'
-                  ? 'border-[#174A7E] dark:border-[#60A5FA] bg-[#F0F5FA] dark:bg-[#192A42] text-slate-900 dark:text-white'
-                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1626] hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-800 dark:text-slate-200'
+                  ? 'border-[#174A7E] dark:border-blue-400 bg-blue-50/70 dark:bg-blue-950/35 text-[#0F172A] dark:text-white'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-800 dark:text-slate-200'
               }`}
             >
-              <div
-                className={`w-9 h-9 rounded-lg flex items-center justify-center ${
-                  selectedChoice === 'parent'
-                    ? 'bg-[#174A7E] text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <Users className="w-4 h-4" aria-hidden="true" />
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                    selectedChoice === 'parent'
+                      ? 'bg-[#174A7E] text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <Users className="w-5 h-5" aria-hidden="true" />
+                </div>
+                {selectedChoice === 'parent' && (
+                  <CheckCircle2 className="w-5 h-5 text-[#174A7E] dark:text-blue-400" aria-hidden="true" />
+                )}
               </div>
               <div className="space-y-1">
-                <p className="text-sm font-bold text-slate-900 dark:text-white">أنا ولي أمر</p>
+                <p className="text-sm font-bold text-[#0F172A] dark:text-white">أنا ولي أمر</p>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  أحصل على رمز ربط لمشاركته مع أبنائي.
+                  أتابع فهم أبنائي وأنشئ رمز ربط لمشاركته معهم.
                 </p>
               </div>
             </button>
@@ -213,47 +224,52 @@ export function RoleOnboardingView({
               onClick={handleChooseStudent}
               disabled={isProcessing || existingRole === 'parent'}
               aria-pressed={selectedChoice === 'student'}
-              className={`text-right p-4 rounded-xl border transition-colors cursor-pointer flex flex-col gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E] ${
+              className={`text-right p-4 sm:p-5 rounded-xl border transition-colors cursor-pointer flex flex-col gap-3 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E] ${
                 selectedChoice === 'student'
-                  ? 'border-[#174A7E] dark:border-[#60A5FA] bg-[#F0F5FA] dark:bg-[#192A42] text-slate-900 dark:text-white'
-                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1626] hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-800 dark:text-slate-200'
+                  ? 'border-[#174A7E] dark:border-blue-400 bg-blue-50/70 dark:bg-blue-950/35 text-[#0F172A] dark:text-white'
+                  : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-800 dark:text-slate-200'
               }`}
             >
-              <div
-                className={`w-9 h-9 rounded-lg flex items-center justify-center ${
-                  selectedChoice === 'student'
-                    ? 'bg-[#174A7E] text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <GraduationCap className="w-4 h-4" aria-hidden="true" />
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                    selectedChoice === 'student'
+                      ? 'bg-[#174A7E] text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <GraduationCap className="w-5 h-5" aria-hidden="true" />
+                </div>
+                {selectedChoice === 'student' && (
+                  <CheckCircle2 className="w-5 h-5 text-[#174A7E] dark:text-blue-400" aria-hidden="true" />
+                )}
               </div>
               <div className="space-y-1">
-                <p className="text-sm font-bold text-slate-900 dark:text-white">أنا تلميذ</p>
+                <p className="text-sm font-bold text-[#0F172A] dark:text-white">أنا تلميذ</p>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  أختار طوري وسنتي الدراسية وأربط حسابي بولي الأمر.
+                  أختار مستواي الدراسي وأربط حسابي بولي الأمر.
                 </p>
               </div>
             </button>
           </div>
 
           {selectedChoice === 'parent' && (
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-4">
+            <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-4">
               {isProcessing && !generatedCode ? (
                 <div className="py-4 flex items-center justify-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-                  <Loader2 className="w-4 h-4 animate-spin text-[#174A7E] dark:text-[#60A5FA]" aria-hidden="true" />
+                  <Loader2 className="w-4 h-4 animate-spin text-[#174A7E] dark:text-blue-400" aria-hidden="true" />
                   <span>جارٍ إنشاء رمز الربط الخاص بك...</span>
                 </div>
               ) : generatedCode ? (
                 <>
-                  <div className="space-y-1.5 text-center">
+                  <div className="space-y-2 text-center">
                     <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                       رمز الربط الخاص بك كولي أمر
                     </p>
-                    <div className="flex items-center justify-center gap-2 p-4 rounded-xl bg-[#F4F7FB] dark:bg-[#0D1626] border border-slate-200 dark:border-slate-700">
+                    <div className="flex items-center justify-center gap-2 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
                       <span
                         dir="ltr"
-                        className="font-mono text-2xl font-bold tracking-wider text-[#174A7E] dark:text-[#60A5FA] select-all"
+                        className="font-mono text-2xl font-bold tracking-wider text-[#174A7E] dark:text-blue-400 select-all"
                       >
                         {generatedCode.plaintextCode}
                       </span>
@@ -263,11 +279,11 @@ export function RoleOnboardingView({
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5 sm:gap-3">
                     <button
                       type="button"
                       onClick={() => void handleCopyCode()}
-                      className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0D1626] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                      className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
                     >
                       {copied ? (
                         <>
@@ -286,7 +302,7 @@ export function RoleOnboardingView({
                       type="button"
                       onClick={() => void onRegenerateParentCode()}
                       disabled={isProcessing}
-                      className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0D1626] hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                      className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
                     >
                       {isProcessing ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -311,7 +327,7 @@ export function RoleOnboardingView({
           )}
 
           {selectedChoice === 'student' && (
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-5">
+            <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-5">
               {submittedLink ? (
                 <div className="space-y-4">
                   <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-200 flex items-start gap-3">
@@ -340,7 +356,7 @@ export function RoleOnboardingView({
               ) : (
                 <form onSubmit={(e) => void handleStudentSubmit(e)} className="space-y-5">
                   <div className="space-y-2">
-                    <label className="block text-sm font-bold text-[#101D30] dark:text-white">
+                    <label className="block text-sm font-bold text-[#0F172A] dark:text-white">
                       1. اختر الطور التعليمي
                     </label>
                     <div
@@ -357,10 +373,10 @@ export function RoleOnboardingView({
                             onClick={() => handleSelectStage(stage.id)}
                             disabled={isProcessing}
                             aria-pressed={isSelected}
-                            className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                            className={`min-h-[44px] px-1.5 sm:px-3 py-2 rounded-xl border text-[11px] sm:text-sm font-bold transition-colors cursor-pointer ${
                               isSelected
                                 ? 'bg-[#174A7E] border-[#174A7E] text-white'
-                                : 'bg-white dark:bg-[#0D1626] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-[#F0F5FA] dark:hover:bg-slate-800'
+                                : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                             }`}
                           >
                             {stage.shortLabel}
@@ -371,7 +387,7 @@ export function RoleOnboardingView({
                   </div>
 
                   <div className="space-y-2">
-                    <label className="block text-sm font-bold text-[#101D30] dark:text-white">
+                    <label className="block text-sm font-bold text-[#0F172A] dark:text-white">
                       2. اختر السنة الدراسية
                     </label>
                     <div
@@ -393,8 +409,8 @@ export function RoleOnboardingView({
                             aria-pressed={isSelected}
                             className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                               isSelected
-                                ? 'bg-[#E8F1FA] dark:bg-[#1B3352] border-[#174A7E] dark:border-[#60A5FA] text-[#174A7E] dark:text-white font-bold'
-                                : 'bg-white dark:bg-[#0D1626] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                                ? 'bg-blue-50 dark:bg-blue-950/60 border-[#174A7E] dark:border-blue-400 text-[#174A7E] dark:text-white font-bold'
+                                : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                             }`}
                           >
                             {grade.shortLabel}
@@ -403,7 +419,7 @@ export function RoleOnboardingView({
                       })}
                     </div>
 
-                    <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#F0F5FA] dark:bg-[#16273F] border border-[#3979B9]/20 dark:border-[#3979B9]/35 text-xs text-[#174A7E] dark:text-blue-200">
+                    <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-xs text-[#174A7E] dark:text-blue-300">
                       <BookOpenCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span>
                         سيتم تجهيز فهرس الدروس الرسمي لمستوى:{' '}
@@ -412,10 +428,10 @@ export function RoleOnboardingView({
                     </div>
                   </div>
 
-                  <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <div className="space-y-1.5 pt-3 border-t border-slate-100 dark:border-slate-800">
                     <label
                       htmlFor="parent-link-code"
-                      className="block text-sm font-bold text-[#101D30] dark:text-white"
+                      className="block text-sm font-bold text-[#0F172A] dark:text-white"
                     >
                       3. رمز الأب / ولي الأمر
                     </label>
@@ -429,7 +445,7 @@ export function RoleOnboardingView({
                         placeholder="XXXX-XXXX"
                         maxLength={12}
                         disabled={isProcessing}
-                        className="w-full min-h-[46px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0D1626] font-mono text-base tracking-widest text-center text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#174A7E] focus:border-[#174A7E]"
+                        className="w-full min-h-[46px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 font-mono text-base tracking-widest text-center text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#174A7E] focus:border-[#174A7E]"
                       />
                       <KeyRound
                         className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -444,7 +460,7 @@ export function RoleOnboardingView({
                   <button
                     type="submit"
                     disabled={isProcessing || parentCodeInput.trim().length === 0}
-                    className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#174A7E] hover:bg-[#103861] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+                    className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#174A7E] hover:bg-[#103861] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed text-center leading-snug"
                   >
                     {isProcessing && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
                     <span>حفظ المستوى وإرسال طلب الربط</span>
@@ -455,7 +471,7 @@ export function RoleOnboardingView({
                       type="button"
                       onClick={() => void onSkipStudentCode(selectedGradeLevel)}
                       disabled={isProcessing}
-                      className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-[#174A7E] dark:hover:text-[#60A5FA] hover:underline cursor-pointer disabled:opacity-50"
+                      className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-[#174A7E] dark:hover:text-blue-400 hover:underline cursor-pointer disabled:opacity-50"
                     >
                       ليس معي الرمز الآن، المتابعة بمستوى {selectedGradeLevel}
                     </button>
@@ -473,4 +489,3 @@ export function RoleOnboardingView({
     </div>
   );
 }
-

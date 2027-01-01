@@ -27,6 +27,7 @@ import {
   type LessonProgressRecord,
   type SubjectItem,
 } from '../../utils/curriculum';
+import { formatLessonSyncErrorArabic } from '../../utils/lessonSync';
 import {
   NeedsHelpArrowButton,
   NeedsHelpLessonDetailsBody,
@@ -39,6 +40,11 @@ interface SubjectLessonsViewProps {
   progressById: Record<string, LessonProgressRecord>;
   readOnly?: boolean;
   studentLabel?: string;
+  gradeLevel?: string;
+  studentUid?: string;
+  canAccessPdf?: boolean;
+  onOpenPricing?: () => void;
+  canSummarize?: boolean;
   theme?: ThemeMode;
   onToggleTheme?: () => void;
   onBack: () => void;
@@ -48,6 +54,9 @@ interface SubjectLessonsViewProps {
     nextStatus: LessonComprehensionStatus,
     issueDetails?: LessonIssueDetailsInput,
   ) => Promise<void>;
+  syncError?: string | null;
+  onRetrySync?: () => void;
+  embeddedInWorkspace?: boolean;
 }
 
 export function SubjectLessonsView({
@@ -55,11 +64,19 @@ export function SubjectLessonsView({
   progressById,
   readOnly = false,
   studentLabel,
+  gradeLevel,
+  studentUid,
+  canAccessPdf = false,
+  onOpenPricing,
+  canSummarize = false,
   theme,
   onToggleTheme,
   onBack,
   onToggleLesson,
   onSelectLessonStatus,
+  syncError = null,
+  onRetrySync,
+  embeddedInWorkspace = false,
 }: SubjectLessonsViewProps) {
   const [selectedUnitTitle, setSelectedUnitTitle] = useState<string | null>(null);
   const [pendingLessonId, setPendingLessonId] = useState<string | null>(null);
@@ -88,6 +105,8 @@ export function SubjectLessonsView({
   }, [subject.subjectId]);
 
   const subjectCounts = countLessonStatusesForSubject(subject, progressById);
+  const subjectPercent =
+    subjectCounts.total > 0 ? Math.round((subjectCounts.understood / subjectCounts.total) * 100) : 0;
   const unitGroups = groupLessonsByUnit(subject.lessons);
   const activeUnitGroup = selectedUnitTitle
     ? unitGroups.find((g) => g.unitTitle === selectedUnitTitle) ?? null
@@ -119,11 +138,7 @@ export function SubjectLessonsView({
         await onToggleLesson(lesson, nextStatus === 'understood');
       }
     } catch (error) {
-      setStatusError(
-        error instanceof Error
-          ? error.message
-          : 'تعذّر حفظ حالة الفهم. يرجى المحاولة مجدداً.',
-      );
+      setStatusError(formatLessonSyncErrorArabic(error, 'student'));
       throw error;
     } finally {
       setPendingLessonId(null);
@@ -224,63 +239,110 @@ export function SubjectLessonsView({
       : 'مُتحقق من المنهاج الرسمي';
 
   return (
-    <div className="min-h-screen bg-[#F0F5FA] dark:bg-[#0B1320] text-[#101D30] dark:text-slate-100 pb-28 transition-colors">
-      <header className="bg-gradient-to-l from-[#102642] via-[#174A7E] to-[#101D30] dark:from-[#0C1D34] dark:via-[#123359] dark:to-[#08101C] text-white">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={handleHeaderBack}
-              aria-label={activeUnitGroup ? 'العودة إلى قائمة الوحدات' : 'العودة إلى فهرس المواد'}
-              className="min-h-[42px] min-w-[42px] rounded-xl bg-white/12 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
-              <ArrowRight className="w-5 h-5 text-white" aria-hidden="true" />
-            </button>
+    <div
+      className={
+        embeddedInWorkspace
+          ? 'text-[#0F172A] dark:text-slate-100'
+          : 'min-h-screen bg-[#F8FAFC] dark:bg-[#090F1A] text-[#0F172A] dark:text-slate-100 pb-24 transition-colors'
+      }
+    >
+      {!embeddedInWorkspace && (
+        <header className="sticky top-0 z-30 border-b border-slate-200/85 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md">
+          <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={handleHeaderBack}
+                aria-label={activeUnitGroup ? 'العودة إلى قائمة الوحدات' : 'العودة إلى فهرس المواد'}
+                className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E]"
+              >
+                <ArrowRight className="w-4 h-4 text-[#0F172A] dark:text-white" aria-hidden="true" />
+              </button>
 
-            <div className="min-w-0">
-              <h1 className="text-lg sm:text-xl font-bold text-white truncate">
-                {subject.title}
-              </h1>
-              <p className="text-xs text-blue-100/90 truncate">
-                {activeUnitGroup
-                  ? activeUnitGroup.unitTitle
-                  : studentLabel
-                    ? `متابعة التلميذ: ${studentLabel}`
-                    : 'EduParent · الوحدات والمقاطع الدراسية'}
-              </p>
+              <div className="min-w-0">
+                <h1 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white truncate">
+                  {subject.title}
+                </h1>
+                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {activeUnitGroup
+                    ? activeUnitGroup.unitTitle
+                    : studentLabel
+                      ? `متابعة التلميذ: ${studentLabel}`
+                      : 'الوحدات والمقاطع الدراسية'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {theme && onToggleTheme && (
+                <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="surface" />
+              )}
+              <div className="w-10 h-10 rounded-xl bg-[#174A7E] text-white flex items-center justify-center shrink-0">
+                <SubjectIcon iconKey={subject.iconKey} className="w-5 h-5 text-white" />
+              </div>
             </div>
           </div>
+        </header>
+      )}
 
-          <div className="flex items-center gap-2 shrink-0">
-            {theme && onToggleTheme && (
-              <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="header" />
+      <main className="max-w-5xl mx-auto px-3.5 sm:px-6 pt-5 sm:pt-7 pb-6 space-y-5 sm:space-y-6">
+        {embeddedInWorkspace && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={handleHeaderBack}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F172A] hover:border-[#174A7E] dark:hover:border-blue-400 text-xs font-semibold text-[#0F172A] dark:text-slate-100 inline-flex items-center gap-2 cursor-pointer transition-colors shrink-0"
+              >
+                <ArrowRight className="w-4 h-4 text-[#174A7E] dark:text-blue-400" aria-hidden="true" />
+                <span>{activeUnitGroup ? 'العودة إلى الوحدات' : 'فهرس المواد'}</span>
+              </button>
+
+              <nav
+                aria-label="مسار المادة"
+                className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 min-w-0"
+              >
+                <span className="truncate font-semibold text-[#0F172A] dark:text-white">
+                  {subject.title}
+                </span>
+                {activeUnitGroup && (
+                  <>
+                    <span aria-hidden="true">/</span>
+                    <span className="truncate max-w-[260px] text-[#174A7E] dark:text-blue-400 font-medium">
+                      {activeUnitGroup.unitTitle}
+                    </span>
+                  </>
+                )}
+              </nav>
+            </div>
+
+            {studentLabel && (
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                التلميذ: <strong className="text-[#0F172A] dark:text-white">{studentLabel}</strong>
+              </span>
             )}
-            <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
-              <SubjectIcon iconKey={subject.iconKey} className="w-5 h-5 text-white" />
-            </div>
           </div>
-        </div>
-      </header>
+        )}
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 space-y-6">
+        {/* Subject Overview Card */}
         <section
           aria-label="معلومات المادة"
-          className="bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-sm p-5 sm:p-6 space-y-4"
+          className="bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200/85 dark:border-slate-800 p-5 sm:p-6 space-y-4"
         >
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-4 min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
               <SubjectCardIllustration
                 iconKey={subject.iconKey}
-                className="w-16 h-16 sm:w-20 sm:h-20"
+                className="w-14 h-14 sm:w-16 sm:h-16 shrink-0"
               />
-              <div className="space-y-1.5 min-w-0">
-                <h2 className="text-lg sm:text-xl font-bold text-[#101D30] dark:text-white truncate">
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <h2 className="text-lg sm:text-xl font-bold text-[#0F172A] dark:text-white truncate">
                   {subject.title}
                 </h2>
-                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400 tabular-nums">
                   {subject.gradeLevel && (
                     <>
-                      <span className="font-medium text-[#174A7E] dark:text-[#60A5FA]">
+                      <span className="font-semibold text-[#174A7E] dark:text-blue-400">
                         {subject.gradeLevel}
                       </span>
                       <span aria-hidden="true">·</span>
@@ -290,35 +352,68 @@ export function SubjectLessonsView({
                   <span aria-hidden="true">·</span>
                   <span>{formatLessonCountArabic(subject.lessonCount)}</span>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/70 px-2.5 py-1 text-emerald-700 dark:text-emerald-300">
-                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>فهمت: {subjectCounts.understood}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 px-2.5 py-1 text-rose-700 dark:text-rose-300">
-                    <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>تحتاج مساعدة: {subjectCounts.needsHelp}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1 text-slate-600 dark:text-slate-300">
-                    <span>غير محدد: {subjectCounts.unset}</span>
-                  </span>
-                </div>
               </div>
+            </div>
+
+            <div className="sm:text-left shrink-0 space-y-1">
+              <p className="text-xs text-slate-500 dark:text-slate-400">نسبة الإتقان</p>
+              <p className="text-xl font-bold text-[#174A7E] dark:text-blue-400 tabular-nums">
+                {subjectPercent}%
+              </p>
+            </div>
+          </div>
+
+          <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#174A7E] dark:bg-blue-500 transition-all duration-300"
+              style={{ width: `${subjectPercent}%` }}
+            />
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-3 pt-1 text-[11px] sm:text-xs tabular-nums">
+            <div className="rounded-xl bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/70 dark:border-emerald-800/50 px-2 sm:px-3 py-2 flex flex-col min-[420px]:flex-row items-center min-[420px]:justify-between gap-1 text-center min-[420px]:text-right">
+              <span className="text-emerald-800 dark:text-emerald-300 font-medium flex items-center gap-1 whitespace-nowrap">
+                <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>فهمت</span>
+              </span>
+              <span className="font-bold text-emerald-700 dark:text-emerald-300">
+                {subjectCounts.understood}
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-rose-50/60 dark:bg-rose-950/25 border border-rose-200/70 dark:border-rose-800/50 px-2 sm:px-3 py-2 flex flex-col min-[420px]:flex-row items-center min-[420px]:justify-between gap-1 text-center min-[420px]:text-right">
+              <span className="text-rose-800 dark:text-rose-300 font-medium flex items-center gap-1 whitespace-nowrap">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>مساعدة</span>
+              </span>
+              <span className="font-bold text-rose-700 dark:text-rose-300">
+                {subjectCounts.needsHelp}
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 px-2 sm:px-3 py-2 flex flex-col min-[420px]:flex-row items-center min-[420px]:justify-between gap-1 text-center min-[420px]:text-right">
+              <span className="text-slate-600 dark:text-slate-300 font-medium whitespace-nowrap">
+                غير محدد
+              </span>
+              <span className="font-bold text-[#0F172A] dark:text-slate-100">
+                {subjectCounts.unset}
+              </span>
             </div>
           </div>
 
           {subject.sourceName && (
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span
-                  className={`px-2 py-0.5 rounded-md font-semibold ${
+                  className={`font-semibold ${
                     subject.verificationStatus === 'partial'
-                      ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800'
-                      : 'bg-blue-50 dark:bg-blue-950/50 text-[#174A7E] dark:text-blue-200 border border-blue-200/70 dark:border-blue-800'
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : 'text-[#174A7E] dark:text-blue-400'
                   }`}
                 >
                   {verificationLabel}
                 </span>
+                <span aria-hidden="true">·</span>
                 <span>{subject.sourceName}</span>
                 {subject.sourceYear && <span>({subject.sourceYear})</span>}
               </div>
@@ -327,7 +422,7 @@ export function SubjectLessonsView({
                   href={subject.sourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[#3979B9] dark:text-[#60A5FA] hover:underline font-medium"
+                  className="inline-flex items-center gap-1 text-[#174A7E] dark:text-blue-400 hover:underline font-semibold"
                 >
                   <span>المصدر</span>
                   <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -340,23 +435,41 @@ export function SubjectLessonsView({
         {readOnly && (
           <div
             role="note"
-            className="rounded-2xl bg-[#E8F1FA] dark:bg-[#16273F] border border-[#3979B9]/25 dark:border-[#3979B9]/40 p-4 text-xs sm:text-sm text-[#174A7E] dark:text-blue-200 leading-relaxed"
+            className="rounded-2xl bg-blue-50/75 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/60 p-4 text-xs sm:text-sm text-[#174A7E] dark:text-blue-200 leading-relaxed"
           >
             وضع المشاهدة فقط: تعتمد حالة فهم الدروس على ما يحدده التلميذ بنفسه، ولا يمكن لولي الأمر تعديلها.
+          </div>
+        )}
+
+        {syncError && (
+          <div
+            role="alert"
+            className="rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/70 p-4 text-xs sm:text-sm text-red-900 dark:text-red-200 flex flex-wrap items-center justify-between gap-3"
+          >
+            <span>{syncError}</span>
+            {onRetrySync && (
+              <button
+                type="button"
+                onClick={onRetrySync}
+                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer shrink-0 transition-colors"
+              >
+                إعادة المحاولة
+              </button>
+            )}
           </div>
         )}
 
         {statusError && (
           <div
             role="alert"
-            className="rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 p-3.5 text-xs sm:text-sm text-red-900 dark:text-red-200 flex items-center justify-between gap-3"
+            className="rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 p-4 text-xs sm:text-sm text-red-900 dark:text-red-200 flex items-center justify-between gap-3"
           >
             <span>{statusError}</span>
             <button
               type="button"
               onClick={() => setStatusError(null)}
               aria-label="إغلاق التنبيه"
-              className="p-1 rounded-md text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40"
+              className="p-1.5 rounded-lg text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/40 cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -364,11 +477,11 @@ export function SubjectLessonsView({
         )}
 
         {!activeUnitGroup ? (
-          <section aria-labelledby="units-index-heading" className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+          <section aria-labelledby="units-index-heading" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2
                 id="units-index-heading"
-                className="text-base sm:text-lg font-bold text-[#101D30] dark:text-white"
+                className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white"
               >
                 الوحدات والمقاطع الدراسية
               </h2>
@@ -399,20 +512,20 @@ export function SubjectLessonsView({
                 return (
                   <div
                     key={group.unitTitle}
-                    className="group bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200/90 dark:border-slate-700/80 hover:border-[#3979B9] dark:hover:border-[#60A5FA] shadow-xs hover:shadow-md transition-all flex flex-col overflow-hidden"
+                    className="group bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200/85 dark:border-slate-800 hover:border-[#174A7E]/60 dark:hover:border-blue-400/60 transition-colors flex flex-col overflow-hidden"
                   >
                     <button
                       type="button"
                       onClick={() => setSelectedUnitTitle(group.unitTitle)}
-                      className="w-full p-4 sm:p-5 text-right flex flex-col justify-between gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E]"
+                      className="w-full p-4 sm:p-5 text-right flex flex-col justify-between gap-3.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E]"
                     >
                       <div className="flex items-start justify-between gap-3 w-full">
                         <div className="flex items-start gap-3 min-w-0">
-                          <div className="w-9 h-9 rounded-xl bg-[#E8F1FA] dark:bg-[#192D47] text-[#174A7E] dark:text-[#60A5FA] font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">
+                          <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#174A7E] dark:text-blue-400 font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">
                             {idx + 1}
                           </div>
                           <div className="min-w-0 space-y-1">
-                            <h3 className="text-sm sm:text-base font-bold text-[#101D30] dark:text-white leading-snug">
+                            <h3 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white leading-snug">
                               {group.unitTitle}
                             </h3>
                             <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
@@ -421,7 +534,7 @@ export function SubjectLessonsView({
                           </div>
                         </div>
                         <ChevronLeft
-                          className="w-5 h-5 text-slate-400 dark:text-slate-500 group-hover:text-[#174A7E] dark:group-hover:text-[#60A5FA] shrink-0 mt-1"
+                          className="w-5 h-5 text-slate-400 dark:text-slate-500 group-hover:text-[#174A7E] dark:group-hover:text-blue-400 shrink-0 mt-1 transition-colors"
                           aria-hidden="true"
                         />
                       </div>
@@ -429,7 +542,7 @@ export function SubjectLessonsView({
                       <div className="space-y-2 w-full">
                         <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-emerald-600 transition-all"
+                            className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all"
                             style={{ width: `${percent}%` }}
                           />
                         </div>
@@ -447,7 +560,7 @@ export function SubjectLessonsView({
                     </button>
 
                     {readOnly && uCounts.needsHelp > 0 && unitNeedsHelpLessons.length > 0 && (
-                      <div className="px-4 sm:px-5 pb-3.5 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                      <div className="px-4 sm:px-5 pb-3.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-300 tabular-nums">
                             <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
@@ -471,10 +584,10 @@ export function SubjectLessonsView({
                               return (
                                 <div
                                   key={pid}
-                                  className="rounded-xl border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 p-2.5 space-y-2"
+                                  className="rounded-xl border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/40 dark:bg-rose-950/20 p-3 space-y-2"
                                 >
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="text-xs font-bold text-[#101D30] dark:text-white leading-snug">
+                                    <span className="text-xs font-bold text-[#0F172A] dark:text-white leading-snug">
                                       {rec.lessonTitle}
                                     </span>
                                     <NeedsHelpArrowButton
@@ -487,7 +600,16 @@ export function SubjectLessonsView({
                                   </div>
                                   {lessonOpen && (
                                     <div id={lessonPanelId}>
-                                      <NeedsHelpLessonDetailsBody record={rec} includeSubject={true} />
+                                      <NeedsHelpLessonDetailsBody
+                                        record={rec}
+                                        includeSubject={true}
+                                        gradeLevel={gradeLevel}
+                                        studentUid={studentUid}
+                                        canAccessPdf={canAccessPdf}
+                                        onOpenPricing={onOpenPricing}
+                                        canSummarize={readOnly && canSummarize}
+                                        showTextbookPage={readOnly}
+                                      />
                                     </div>
                                   )}
                                 </div>
@@ -508,7 +630,7 @@ export function SubjectLessonsView({
               <div className="space-y-0.5">
                 <h2
                   id="lessons-index-heading"
-                  className="text-base sm:text-lg font-bold text-[#101D30] dark:text-white"
+                  className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white"
                 >
                   {activeUnitGroup.unitTitle}
                 </h2>
@@ -520,7 +642,7 @@ export function SubjectLessonsView({
               <button
                 type="button"
                 onClick={() => setSelectedUnitTitle(null)}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131F31] hover:bg-[#F0F5FA] dark:hover:bg-slate-800 text-xs font-semibold text-[#174A7E] dark:text-blue-200 inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F172A] hover:border-[#174A7E] dark:hover:border-blue-400 text-xs font-semibold text-[#174A7E] dark:text-blue-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>كل الوحدات</span>
@@ -538,7 +660,7 @@ export function SubjectLessonsView({
 
                 return (
                   <li key={lesson.lessonId}>
-                    <div className="bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs p-3.5 sm:p-4 space-y-3 transition-colors hover:border-[#3979B9]/50">
+                    <div className="bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200/85 dark:border-slate-800 hover:border-[#174A7E]/50 dark:hover:border-blue-400/50 p-4 sm:p-5 space-y-3.5 transition-colors">
                       <button
                         type="button"
                         onClick={() => openLessonDetail(lesson)}
@@ -546,24 +668,21 @@ export function SubjectLessonsView({
                         className="group/lesson w-full text-right cursor-pointer flex items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E] rounded-lg"
                       >
                         <div className="min-w-0 space-y-0.5">
-                          <p className="text-xs font-semibold text-[#3979B9] dark:text-blue-300">
+                          <p className="text-xs font-semibold text-[#174A7E] dark:text-blue-400">
                             {lesson.numberLabel}
                           </p>
-                          <p className="text-sm sm:text-base font-bold text-[#101D30] dark:text-white leading-snug">
+                          <p className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white leading-snug">
                             {lesson.title}
                           </p>
                         </div>
 
-                        <span className="w-8 h-8 rounded-xl bg-[#E8F1FA] dark:bg-[#192D47] border border-[#3979B9]/30 dark:border-[#3979B9]/40 text-[#174A7E] dark:text-[#60A5FA] group-hover/lesson:bg-[#174A7E] group-hover/lesson:text-white flex items-center justify-center shrink-0 transition-colors">
-                          <ChevronLeft
-                            className="w-5 h-5"
-                            aria-hidden="true"
-                          />
+                        <span className="w-9 h-9 rounded-xl bg-slate-100/90 dark:bg-slate-800 text-slate-600 dark:text-slate-300 group-hover/lesson:bg-[#174A7E] group-hover/lesson:text-white flex items-center justify-center shrink-0 transition-colors">
+                          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                         </span>
                       </button>
 
                       {readOnly ? (
-                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs text-slate-500 dark:text-slate-400">
                               حالة التلميذ:
@@ -607,26 +726,32 @@ export function SubjectLessonsView({
                               <NeedsHelpLessonDetailsBody
                                 record={progressRecord}
                                 includeSubject={true}
+                                gradeLevel={gradeLevel}
+                                studentUid={studentUid}
+                                canAccessPdf={canAccessPdf}
+                                onOpenPricing={onOpenPricing}
+                                canSummarize={readOnly && canSummarize}
+                                showTextbookPage={readOnly}
                               />
                             </div>
                           )}
                         </div>
                       ) : (
-                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
                           <div
                             role="group"
                             aria-label={`تحديد حالة فهم: ${lesson.title}`}
-                            className="grid grid-cols-3 gap-2"
+                            className="grid grid-cols-1 min-[375px]:grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-50/90 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800"
                           >
                             <button
                               type="button"
                               disabled={isBusy}
                               aria-pressed={status === 'understood'}
                               onClick={() => void handleStatusChange(lesson, 'understood')}
-                              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                              className={`min-h-[42px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
                                 status === 'understood'
-                                  ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
-                                  : 'bg-white dark:bg-[#0D1626] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:border-emerald-300'
+                                  ? 'bg-emerald-600 text-white shadow-xs'
+                                  : 'bg-transparent text-slate-700 dark:text-slate-200 hover:bg-emerald-50 dark:hover:bg-emerald-950/30'
                               }`}
                             >
                               <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -638,10 +763,10 @@ export function SubjectLessonsView({
                               disabled={isBusy}
                               aria-pressed={status === 'unset'}
                               onClick={() => void handleStatusChange(lesson, 'unset')}
-                              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                              className={`min-h-[42px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
                                 status === 'unset'
-                                  ? 'bg-slate-700 dark:bg-slate-600 border-slate-700 dark:border-slate-600 text-white shadow-xs'
-                                  : 'bg-white dark:bg-[#0D1626] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                                  ? 'bg-slate-700 dark:bg-slate-700 text-white shadow-xs'
+                                  : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
                               }`}
                             >
                               <Circle className="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -653,10 +778,10 @@ export function SubjectLessonsView({
                               disabled={isBusy}
                               aria-pressed={status === 'needs_help'}
                               onClick={() => openIssueModalForLesson(lesson)}
-                              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
+                              className={`min-h-[42px] sm:min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
                                 status === 'needs_help'
-                                  ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
-                                  : 'bg-white dark:bg-[#0D1626] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:border-rose-300'
+                                  ? 'bg-rose-600 text-white shadow-xs'
+                                  : 'bg-transparent text-slate-700 dark:text-slate-200 hover:bg-rose-50 dark:hover:bg-rose-950/30'
                               }`}
                             >
                               <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -665,7 +790,7 @@ export function SubjectLessonsView({
                           </div>
 
                           {status === 'needs_help' && (
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200/80 dark:border-rose-900/60 px-3 py-2 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200/80 dark:border-rose-900/60 px-3.5 py-2.5 text-xs">
                               <span className="text-rose-800 dark:text-rose-200 truncate">
                                 {progressRecord?.exerciseTitle
                                   ? `تمرين: ${progressRecord.exerciseTitle}${progressRecord.exerciseNumber ? ` (${progressRecord.exerciseNumber})` : ''}`
@@ -676,7 +801,7 @@ export function SubjectLessonsView({
                               <button
                                 type="button"
                                 onClick={() => openIssueModalForLesson(lesson)}
-                                className="font-bold text-[#174A7E] dark:text-[#60A5FA] hover:underline shrink-0 cursor-pointer"
+                                className="font-bold text-[#174A7E] dark:text-blue-400 hover:underline shrink-0 cursor-pointer"
                               >
                                 تعديل التفاصيل
                               </button>
@@ -694,11 +819,13 @@ export function SubjectLessonsView({
 
         <div
           role="note"
-          className="rounded-2xl bg-[#E8F1FA] dark:bg-[#16273F] border border-[#3979B9]/25 dark:border-[#3979B9]/40 p-4 flex items-center gap-3 text-[#174A7E] dark:text-blue-200"
+          className="rounded-2xl bg-blue-50/75 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/60 p-4 flex items-center gap-3 text-[#174A7E] dark:text-blue-200"
         >
           <Info className="w-5 h-5 shrink-0" aria-hidden="true" />
           <p className="text-xs sm:text-sm font-medium leading-relaxed">
-            ملاحظة: «فهمت» باللون الأخضر يعني إتقان الدرس، و«أحتاج مساعدة» باللون الأحمر يُنبه ولي أمرك لمساعدتك في هذا الدرس.
+            {readOnly
+              ? 'ملاحظة: علامة «فهمت» باللون الأخضر تعني إتقان ابنك للدرس، وعلامة «أحتاج مساعدة» باللون الأحمر توضّح الدروس التي يطلب فيها متابعتك.'
+              : 'ملاحظة: «فهمت» باللون الأخضر يعني إتقان الدرس، و«أحتاج مساعدة» باللون الأحمر يُنبه ولي أمرك لمساعدتك في هذا الدرس.'}
           </p>
         </div>
       </main>
@@ -708,17 +835,23 @@ export function SubjectLessonsView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="lesson-detail-title"
-          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
-          <div className="w-full sm:max-w-lg bg-white dark:bg-[#131F31] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-700 p-6 space-y-5 shadow-xl max-h-[90vh] overflow-y-auto">
+          <div
+            className={`w-full bg-white dark:bg-[#0F172A] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 sm:space-y-5 shadow-xl max-h-[92dvh] overflow-y-auto ${
+              readOnly ? 'sm:max-w-2xl' : 'sm:max-w-lg'
+            }`}
+          >
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto sm:hidden" />
+
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
-                <p className="text-xs font-semibold text-[#3979B9] dark:text-blue-300">
+                <p className="text-xs font-semibold text-[#174A7E] dark:text-blue-400">
                   {subject.title}
                   {selectedLesson.unitTitle ? ` · ${selectedLesson.unitTitle}` : ''} ·{' '}
                   {selectedLesson.numberLabel}
                 </p>
-                <h3 id="lesson-detail-title" className="text-lg font-bold text-[#101D30] dark:text-white">
+                <h3 id="lesson-detail-title" className="text-lg font-bold text-[#0F172A] dark:text-white">
                   {selectedLesson.title}
                 </h3>
               </div>
@@ -729,7 +862,7 @@ export function SubjectLessonsView({
                   setDetailIssueScope(null);
                 }}
                 aria-label="إغلاق تفاصيل الدرس"
-                className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -742,8 +875,8 @@ export function SubjectLessonsView({
 
               return (
                 <div className="space-y-4">
-                  <div className="p-4 rounded-xl bg-[#F0F5FA] dark:bg-[#0D1626] border border-slate-200/70 dark:border-slate-700 flex items-center justify-between gap-3">
-                    <span className="text-sm font-medium text-[#101D30] dark:text-slate-200">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
+                    <span className="text-sm font-medium text-[#0F172A] dark:text-slate-200">
                       حالة الفهم الذاتي
                     </span>
                     <span
@@ -760,19 +893,28 @@ export function SubjectLessonsView({
                   </div>
 
                   {readOnly && status === 'needs_help' && progressRecord && (
-                    <NeedsHelpLessonDetailsBody record={progressRecord} includeSubject={true} />
+                    <NeedsHelpLessonDetailsBody
+                      record={progressRecord}
+                      includeSubject={true}
+                      gradeLevel={gradeLevel}
+                      studentUid={studentUid}
+                      canAccessPdf={canAccessPdf}
+                      onOpenPricing={onOpenPricing}
+                      canSummarize={readOnly && canSummarize}
+                      showTextbookPage={readOnly}
+                    />
                   )}
 
                   {readOnly && (status !== 'needs_help' || !progressRecord) && (
-                    <div className="p-3.5 rounded-xl bg-[#F7FAFE] dark:bg-[#0E182A] border border-slate-200/80 dark:border-slate-700/80 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                       التلميذ هو من يحدّد من حسابه إذا كانت الصعوبة في الدرس أو التمرين ويكتب التفاصيل، وتظهر هنا تلقائياً عند تسجيل «أحتاج مساعدة».
                     </div>
                   )}
 
                   {!readOnly && (
                     <div className="space-y-4">
-                      <div className="space-y-3 rounded-xl bg-[#F7FAFE] dark:bg-[#0E182A] border border-slate-200/80 dark:border-slate-700/80 p-3.5">
-                        <span className="block text-xs font-bold text-[#101D30] dark:text-white">
+                      <div className="space-y-3 rounded-xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 p-4">
+                        <span className="block text-xs font-bold text-[#0F172A] dark:text-white">
                           هل المشكلة في الدرس أو التمرين؟
                         </span>
                         <div
@@ -787,8 +929,8 @@ export function SubjectLessonsView({
                             onClick={() => setDetailIssueScope('lesson')}
                             className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                               detailIssueScope !== 'exercise'
-                                ? 'bg-[#174A7E] border-[#174A7E] text-white shadow-xs'
-                                : 'bg-white dark:bg-[#131F31] border-slate-200 dark:border-slate-700 text-[#101D30] dark:text-slate-100 hover:border-[#3979B9]'
+                                ? 'bg-[#174A7E] border-[#174A7E] text-white'
+                                : 'bg-white dark:bg-[#0F172A] border-slate-200 dark:border-slate-700 text-[#0F172A] dark:text-slate-100 hover:border-[#174A7E]'
                             }`}
                           >
                             الدرس
@@ -800,8 +942,8 @@ export function SubjectLessonsView({
                             onClick={() => setDetailIssueScope('exercise')}
                             className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
                               detailIssueScope === 'exercise'
-                                ? 'bg-[#174A7E] border-[#174A7E] text-white shadow-xs'
-                                : 'bg-white dark:bg-[#131F31] border-slate-200 dark:border-slate-700 text-[#101D30] dark:text-slate-100 hover:border-[#3979B9]'
+                                ? 'bg-[#174A7E] border-[#174A7E] text-white'
+                                : 'bg-white dark:bg-[#0F172A] border-slate-200 dark:border-slate-700 text-[#0F172A] dark:text-slate-100 hover:border-[#174A7E]'
                             }`}
                           >
                             التمرين
@@ -817,7 +959,7 @@ export function SubjectLessonsView({
                               <div className="space-y-1">
                                 <label
                                   htmlFor="detail-exercise-title"
-                                  className="block text-xs font-semibold text-[#101D30] dark:text-slate-200"
+                                  className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                                 >
                                   اكتب التمرين أو وصفه المحدد
                                 </label>
@@ -828,14 +970,14 @@ export function SubjectLessonsView({
                                   onChange={(e) => setIssueExerciseTitle(e.target.value)}
                                   maxLength={ISSUE_LIMITS.EXERCISE_TITLE_MAX}
                                   placeholder="مثال: حل تمرين توحيد المقامات بالكتاب المدرسي"
-                                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#131F31] text-xs sm:text-sm text-[#101D30] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
+                                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs sm:text-sm text-[#0F172A] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
                                 />
                               </div>
 
                               <div className="space-y-1">
                                 <label
                                   htmlFor="detail-exercise-number"
-                                  className="block text-xs font-semibold text-[#101D30] dark:text-slate-200"
+                                  className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                                 >
                                   رقم التمرين (إن توفر)
                                 </label>
@@ -846,7 +988,7 @@ export function SubjectLessonsView({
                                   onChange={(e) => setIssueExerciseNumber(e.target.value)}
                                   maxLength={ISSUE_LIMITS.EXERCISE_NUMBER_MAX}
                                   placeholder="مثال: 14 ص 30"
-                                  className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#131F31] text-xs sm:text-sm text-[#101D30] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
+                                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs sm:text-sm text-[#0F172A] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
                                 />
                               </div>
                             </div>
@@ -856,7 +998,7 @@ export function SubjectLessonsView({
                             <div className="flex items-center justify-between gap-2">
                               <label
                                 htmlFor="detail-student-note"
-                                className="text-xs font-semibold text-[#101D30] dark:text-slate-200"
+                                className="text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                               >
                                 {detailIssueScope === 'exercise'
                                   ? 'ملاحظة إضافية حول التمرين (اختياري)'
@@ -877,14 +1019,14 @@ export function SubjectLessonsView({
                                   ? 'اشرح باختصار ما تصعب عليك في التمرين...'
                                   : 'اكتب هنا اسم العنصر أو الفقرة التي لم تفهمها في هذا الدرس...'
                               }
-                              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#131F31] text-xs sm:text-sm text-[#101D30] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E] resize-y"
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs sm:text-sm text-[#0F172A] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E] resize-y"
                             />
                           </div>
 
                           <button
                             type="submit"
                             disabled={issueSubmitting}
-                            className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
+                            className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
                           >
                             {issueSubmitting
                               ? 'جارٍ الحفظ...'
@@ -895,34 +1037,59 @@ export function SubjectLessonsView({
                         </form>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
+                      {statusError && (
+                        <div
+                          role="alert"
+                          className="rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 px-3 py-2 text-xs text-red-900 dark:text-red-200"
+                        >
+                          {statusError}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2.5">
                         <button
                           type="button"
+                          disabled={pendingLessonId === selectedLesson.lessonId || issueSubmitting}
                           onClick={() => {
-                            void handleStatusChange(selectedLesson, 'understood');
-                            setSelectedLesson(null);
-                            setDetailIssueScope(null);
+                            void (async () => {
+                              try {
+                                await handleStatusChange(selectedLesson, 'understood');
+                                setSelectedLesson(null);
+                                setDetailIssueScope(null);
+                              } catch {
+                                // Keep modal open so the student sees the error
+                              }
+                            })();
                           }}
-                          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
                             status === 'understood'
                               ? 'bg-emerald-600 text-white'
                               : 'border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
                           }`}
                         >
-                          فهمت الدرس
+                          {pendingLessonId === selectedLesson.lessonId
+                            ? 'جارٍ الحفظ...'
+                            : 'فهمت الدرس'}
                         </button>
 
                         <button
                           type="button"
+                          disabled={pendingLessonId === selectedLesson.lessonId || issueSubmitting}
                           onClick={() => {
-                            void handleStatusChange(selectedLesson, 'unset');
-                            setSelectedLesson(null);
-                            setDetailIssueScope(null);
+                            void (async () => {
+                              try {
+                                await handleStatusChange(selectedLesson, 'unset');
+                                setSelectedLesson(null);
+                                setDetailIssueScope(null);
+                              } catch {
+                                // Keep modal open so the student sees the error
+                              }
+                            })();
                           }}
-                          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
                             status === 'unset'
                               ? 'bg-slate-700 text-white'
-                              : 'border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              : 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                           }`}
                         >
                           غير محدد
@@ -946,8 +1113,10 @@ export function SubjectLessonsView({
         >
           <form
             onSubmit={(e) => void handleSubmitIssueModal(e)}
-            className="w-full sm:max-w-lg bg-white dark:bg-[#131F31] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-700 p-6 space-y-5 shadow-xl max-h-[90vh] overflow-y-auto"
+            className="w-full sm:max-w-lg bg-white dark:bg-[#0F172A] rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 sm:space-y-5 shadow-xl max-h-[92dvh] overflow-y-auto"
           >
+            <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto sm:hidden" />
+
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
                 <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
@@ -956,7 +1125,7 @@ export function SubjectLessonsView({
                 </p>
                 <h3
                   id="needs-help-issue-title"
-                  className="text-base sm:text-lg font-bold text-[#101D30] dark:text-white leading-snug"
+                  className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white leading-snug"
                 >
                   تحديد نقطة الصعوبة في الدرس
                 </h3>
@@ -968,14 +1137,14 @@ export function SubjectLessonsView({
                 type="button"
                 onClick={() => setIssueModalLesson(null)}
                 aria-label="إغلاق نافذة تفاصيل الصعوبة"
-                className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
             <div className="space-y-2">
-              <span className="block text-xs font-bold text-[#101D30] dark:text-slate-200">
+              <span className="block text-xs font-bold text-[#0F172A] dark:text-slate-200">
                 هل المشكلة في الدرس أو التمرين؟
               </span>
               <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="نوع الصعوبة: الدرس أو التمرين">
@@ -987,7 +1156,7 @@ export function SubjectLessonsView({
                   className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
                     !issueIsExercise
                       ? 'bg-[#174A7E] border-[#174A7E] text-white'
-                      : 'bg-white dark:bg-[#0D1626] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
                   الدرس
@@ -1000,7 +1169,7 @@ export function SubjectLessonsView({
                   className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
                     issueIsExercise
                       ? 'bg-[#174A7E] border-[#174A7E] text-white'
-                      : 'bg-white dark:bg-[#0D1626] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
                   التمرين
@@ -1009,11 +1178,11 @@ export function SubjectLessonsView({
             </div>
 
             {issueIsExercise && (
-              <div className="space-y-3 rounded-xl bg-[#F0F5FA] dark:bg-[#0D1626] border border-slate-200/80 dark:border-slate-700/80 p-3.5">
+              <div className="space-y-3 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 p-3.5">
                 <div className="space-y-1.5">
                   <label
                     htmlFor="issue-exercise-title"
-                    className="block text-xs font-semibold text-[#101D30] dark:text-slate-200"
+                    className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                   >
                     عنوان أو وصف التمرين المحدد
                   </label>
@@ -1024,14 +1193,14 @@ export function SubjectLessonsView({
                     onChange={(e) => setIssueExerciseTitle(e.target.value)}
                     maxLength={ISSUE_LIMITS.EXERCISE_TITLE_MAX}
                     placeholder="مثال: حل تمرين توحيد المقامات بالكتاب المدرسي"
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#131F31] text-xs sm:text-sm text-[#101D30] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs sm:text-sm text-[#0F172A] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
                   />
                 </div>
 
                 <div className="space-y-1.5">
                   <label
                     htmlFor="issue-exercise-number"
-                    className="block text-xs font-semibold text-[#101D30] dark:text-slate-200"
+                    className="block text-xs font-semibold text-[#0F172A] dark:text-slate-200"
                   >
                     رقم التمرين (إن توفر)
                   </label>
@@ -1042,7 +1211,7 @@ export function SubjectLessonsView({
                     onChange={(e) => setIssueExerciseNumber(e.target.value)}
                     maxLength={ISSUE_LIMITS.EXERCISE_NUMBER_MAX}
                     placeholder="مثال: 14 ص 30"
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#131F31] text-xs sm:text-sm text-[#101D30] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
+                    className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs sm:text-sm text-[#0F172A] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
                   />
                 </div>
               </div>
@@ -1052,7 +1221,7 @@ export function SubjectLessonsView({
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="issue-student-note"
-                  className="text-xs font-bold text-[#101D30] dark:text-slate-200"
+                  className="text-xs font-bold text-[#0F172A] dark:text-slate-200"
                 >
                   {issueIsExercise
                     ? 'ملاحظة إضافية حول التمرين (اختياري)'
@@ -1069,15 +1238,15 @@ export function SubjectLessonsView({
                 onChange={(e) => setIssueStudentNote(e.target.value)}
                 maxLength={ISSUE_LIMITS.STUDENT_NOTE_MAX}
                 placeholder="اكتب هنا الجزء الذي لم تفهمه أو ما الذي تصعب عليك في الدرس أو التمرين..."
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-[#0D1626] text-xs sm:text-sm text-[#101D30] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E] resize-y"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-xs sm:text-sm text-[#0F172A] dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E] resize-y"
               />
             </div>
 
-            <div className="flex items-center gap-2.5 pt-1">
+            <div className="flex flex-col min-[360px]:flex-row items-stretch min-[360px]:items-center gap-2.5 pt-1">
               <button
                 type="submit"
                 disabled={issueSubmitting}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-60 text-center"
               >
                 {issueSubmitting ? 'جارٍ الحفظ...' : 'حفظ «لم أفهم» وإرسال التفاصيل'}
               </button>
@@ -1085,7 +1254,7 @@ export function SubjectLessonsView({
                 type="button"
                 disabled={issueSubmitting}
                 onClick={() => setIssueModalLesson(null)}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                className="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
               >
                 إلغاء
               </button>

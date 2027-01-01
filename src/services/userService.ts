@@ -2,10 +2,12 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -26,12 +28,25 @@ import {
 import { findGradeOption } from '../utils/curriculumCatalog';
 import { handleFirestoreError, OperationType } from '../utils/firestoreError';
 import type { AccountRole } from '../utils/linkCodes';
+import {
+  getEffectivePlan,
+  isPaidPlanId,
+  isPlanId,
+  type PaidPlanId,
+  type PlanId,
+  type SubscriptionStatus,
+} from '../utils/subscriptionPlans';
 
 export interface UserProfile {
   uid: string;
   email: string;
   displayName: string;
   role?: AccountRole;
+  plan?: PlanId;
+  requestedPlan?: PaidPlanId;
+  subscriptionStatus?: SubscriptionStatus;
+  approvedStudentCount?: number;
+  lastCountLinkId?: string;
   gradeLevel?: string;
   sectionName?: string;
   activeLinkCodeHash?: string;
@@ -78,11 +93,35 @@ function mapDocToProfile(data: Record<string, unknown>, uid: string): UserProfil
   const role: AccountRole | undefined =
     data.role === 'parent' || data.role === 'student' ? data.role : undefined;
 
+  const plan: PlanId | undefined = isPlanId(data.plan) ? data.plan : undefined;
+  const requestedPlan: PaidPlanId | undefined = isPaidPlanId(data.requestedPlan)
+    ? data.requestedPlan
+    : undefined;
+  const subscriptionStatus: SubscriptionStatus | undefined =
+    data.subscriptionStatus === 'active' ||
+    data.subscriptionStatus === 'pending_payment' ||
+    data.subscriptionStatus === 'inactive'
+      ? data.subscriptionStatus
+      : undefined;
+  const approvedStudentCount =
+    typeof data.approvedStudentCount === 'number' && Number.isInteger(data.approvedStudentCount)
+      ? data.approvedStudentCount
+      : undefined;
+  const lastCountLinkId =
+    typeof data.lastCountLinkId === 'string' && data.lastCountLinkId
+      ? data.lastCountLinkId
+      : undefined;
+
   return {
     uid: typeof data.uid === 'string' ? data.uid : uid,
     email: typeof data.email === 'string' ? data.email : '',
     displayName: typeof data.displayName === 'string' ? data.displayName : 'مستخدم',
     role,
+    plan,
+    requestedPlan,
+    subscriptionStatus,
+    approvedStudentCount,
+    lastCountLinkId,
     gradeLevel: typeof data.gradeLevel === 'string' ? data.gradeLevel : undefined,
     sectionName: typeof data.sectionName === 'string' ? data.sectionName : undefined,
     activeLinkCodeHash:
@@ -137,6 +176,9 @@ export async function syncAuthenticatedUserAndSession(
       uid: base.uid,
       email: base.email,
       displayName: base.displayName,
+      plan: 'free',
+      subscriptionStatus: 'active',
+      approvedStudentCount: 0,
       photoURL: base.photoURL ?? '',
       providerId: base.providerId,
       createdAt: serverTimestamp(),
@@ -239,6 +281,46 @@ export async function updateUserGradeLevel(uid: string, gradeLevel: string): Pro
   return validGrade;
 }
 
+export async function recordPlanSelection(
+  uid: string,
+  selectedPlan: PlanId,
+  currentProfile?: Pick<UserProfile, 'plan' | 'subscriptionStatus' | 'approvedStudentCount'>,
+): Promise<{ plan: PlanId; requestedPlan?: PaidPlanId; subscriptionStatus: SubscriptionStatus }> {
+  const effective = getEffectivePlan(currentProfile);
+  if (effective === selectedPlan && currentProfile?.subscriptionStatus === 'active') {
+    return {
+      plan: effective,
+      subscriptionStatus: 'active',
+    };
+  }
+
+  const approvedCount = currentProfile?.approvedStudentCount ?? 0;
+  if (selectedPlan !== 'premium' && approvedCount > 1) {
+    throw new Error(
+      'لا يمكن التبديل إلى هذه الخطة أثناء وجود أكثر من تلميذ واحد مرتبط بحسابك.',
+    );
+  }
+
+  const userPath = `users/${uid}`;
+  const userRef = doc(db, 'users', uid);
+
+  try {
+    await updateDoc(userRef, {
+      plan: selectedPlan,
+      subscriptionStatus: 'active',
+      requestedPlan: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, userPath);
+  }
+
+  return {
+    plan: selectedPlan,
+    subscriptionStatus: 'active',
+  };
+}
+
 export async function fetchSignInSessions(uid: string): Promise<SignInSession[]> {
   const sessionsPath = `users/${uid}/sessions`;
   const q = query(
@@ -281,4 +363,21 @@ export async function deleteSignInSession(uid: string, sessionId: string): Promi
 export async function touchUserSessionNote(uid: string, sessionId: string): Promise<void> {
   const ref = doc(db, 'users', uid, 'sessions', sessionId);
   await setDoc(ref, {}, { merge: true });
+}
+
+export function subscribeUserProfile(
+  uid: string,
+  onProfile: (profile: UserProfile) => void,
+): () => void {
+  const userRef = doc(db, 'users', uid);
+  return onSnapshot(
+    userRef,
+    (snap) => {
+      if (!snap.exists()) return;
+      onProfile(mapDocToProfile((snap.data() ?? {}) as Record<string, unknown>, uid));
+    },
+    (err) => {
+      console.error('User profile listener error:', err);
+    },
+  );
 }

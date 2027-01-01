@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -43,6 +43,17 @@ import {
   getGradeOptionsForStage,
   type EducationStageId,
 } from '../utils/curriculumCatalog';
+import {
+  formatLessonSyncErrorArabic,
+  getSyncRetryDelayMs,
+  shouldRetryProgressListener,
+} from '../utils/lessonSync';
+import {
+  canAccessPdf,
+  formatSubscriptionStatusArabic,
+  getEffectivePlan,
+  getMaxLinkedStudents,
+} from '../utils/subscriptionPlans';
 import { GoogleLogo } from './GoogleLogo';
 import {
   NeedsHelpArrowButton,
@@ -79,6 +90,9 @@ interface AccountPortalProps {
   onDeleteSession: (sessionId: string) => Promise<void>;
   onRefreshSessions: () => Promise<void>;
   onSignOut: () => Promise<void>;
+  onOpenPricing?: () => void;
+  onOpenLanding?: () => void;
+  embeddedInWorkspace?: boolean;
 }
 
 function formatArabicDateTime(ms: number): string {
@@ -128,6 +142,9 @@ export function AccountPortal({
   onDeleteSession,
   onRefreshSessions,
   onSignOut,
+  onOpenPricing,
+  onOpenLanding,
+  embeddedInWorkspace = false,
 }: AccountPortalProps) {
   const [activeTab, setActiveTab] = useState<PortalTab>('linking');
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -165,6 +182,10 @@ export function AccountPortal({
     {},
   );
   const [inspectedError, setInspectedError] = useState<string | null>(null);
+  const [inspectedRetryKey, setInspectedRetryKey] = useState(0);
+  const inspectedGradeManualRef = useRef(inspectedGradeManual);
+  const inspectedRetryAttemptRef = useRef(0);
+  inspectedGradeManualRef.current = inspectedGradeManual;
   const [expandedNeedsHelpSubjects, setExpandedNeedsHelpSubjects] = useState<
     Record<string, boolean>
   >({});
@@ -233,37 +254,51 @@ export function AccountPortal({
   useEffect(() => {
     if (!inspectedStudent || profile.role !== 'parent') return;
     let active = true;
-    setInspectedProgress({});
-    setExpandedNeedsHelpSubjects({});
-    setExpandedRecentUpdateIds({});
+    let retryTimer: number | null = null;
+    if (inspectedRetryKey === 0) {
+      setInspectedProgress({});
+      setExpandedNeedsHelpSubjects({});
+      setExpandedRecentUpdateIds({});
+    }
+    setInspectedError(null);
 
     const unsubscribe = subscribeStudentLessonProgress(
       inspectedStudent.uid,
       (map) => {
-        if (active) {
-          setInspectedProgress(map);
-          if (!inspectedGradeManual) {
-            const inferred = detectGradeLevelFromProgressRecords(Object.values(map));
-            if (inferred) {
-              setInspectedGradeLevel(inferred);
-            }
+        if (!active) return;
+        inspectedRetryAttemptRef.current = 0;
+        setInspectedError(null);
+        setInspectedProgress(map);
+        if (!inspectedGradeManualRef.current) {
+          const inferred = detectGradeLevelFromProgressRecords(Object.values(map));
+          if (inferred) {
+            setInspectedGradeLevel(inferred);
           }
         }
       },
       (error) => {
-        if (active) {
-          setInspectedError(
-            error instanceof Error ? error.message : 'تعذّر قراءة تقدم التلميذ في الدروس.',
-          );
+        if (!active) return;
+        setInspectedError(formatLessonSyncErrorArabic(error, 'parent'));
+        const attempt = inspectedRetryAttemptRef.current;
+        if (shouldRetryProgressListener(attempt)) {
+          inspectedRetryAttemptRef.current = attempt + 1;
+          retryTimer = window.setTimeout(() => {
+            if (active) {
+              setInspectedRetryKey((prev) => prev + 1);
+            }
+          }, getSyncRetryDelayMs(attempt));
         }
       },
     );
 
     return () => {
       active = false;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
       unsubscribe();
     };
-  }, [inspectedStudent, profile.role, inspectedGradeManual]);
+  }, [inspectedStudent?.uid, profile.role, inspectedRetryKey]);
 
   const handleCopyUid = async () => {
     try {
@@ -398,8 +433,19 @@ export function AccountPortal({
   const effectiveDisplayName = profile.nickname || profile.displayName;
   const avatarInitial = effectiveDisplayName.trim().charAt(0).toUpperCase() || 'U';
   const roleLabel = profile.role === 'parent' ? 'حساب ولي أمر' : 'حساب تلميذ';
+  const pdfAllowed = canAccessPdf(profile);
+  const effectivePlan = getEffectivePlan(profile);
+  const maxLinkedStudents = getMaxLinkedStudents(profile);
+  const approvedLinkedCount = links.filter((link) => link.status === 'approved').length;
+  const planStatusLabel = formatSubscriptionStatusArabic(profile);
+  const isPendingPaidPlan =
+    profile.subscriptionStatus === 'pending_payment' &&
+    (profile.requestedPlan === 'pro' || profile.requestedPlan === 'premium');
 
   if (profile.role === 'parent' && inspectedStudent) {
+    const isApprovedInspected = links.some(
+      (link) => link.status === 'approved' && link.studentUid === inspectedStudent.uid,
+    );
     const activeInspectedSubject = inspectedSubjects.find(
       (item) => item.subjectId === inspectedSubjectId,
     );
@@ -411,10 +457,16 @@ export function AccountPortal({
           progressById={inspectedProgress}
           readOnly={true}
           studentLabel={inspectedStudent.name}
+          gradeLevel={inspectedGradeLevel}
+          studentUid={inspectedStudent.uid}
+          canSummarize={isApprovedInspected}
+          canAccessPdf={pdfAllowed}
+          onOpenPricing={onOpenPricing}
           theme={theme}
           onToggleTheme={onToggleTheme}
           onBack={() => setInspectedSubjectId(null)}
           onToggleLesson={async () => {}}
+          embeddedInWorkspace={embeddedInWorkspace}
         />
       );
     }
@@ -422,47 +474,76 @@ export function AccountPortal({
     const recentStudentUpdates = getRecentLessonUpdates(Object.values(inspectedProgress), 8);
 
     return (
-      <div className="min-h-screen bg-[#F0F5FA] dark:bg-[#0B1320] text-[#101D30] dark:text-slate-100 transition-colors">
-        <header className="bg-gradient-to-l from-[#102642] via-[#174A7E] to-[#101D30] dark:from-[#0C1D34] dark:via-[#123359] dark:to-[#08101C] text-white">
-          <div className="max-w-5xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
+      <div
+        className={
+          embeddedInWorkspace
+            ? 'text-[#0F172A] dark:text-slate-100'
+            : 'min-h-screen bg-[#F8FAFC] dark:bg-[#090F1A] text-[#0F172A] dark:text-slate-100 transition-colors'
+        }
+      >
+        {!embeddedInWorkspace && (
+          <header className="sticky top-0 z-30 border-b border-slate-200/85 dark:border-slate-800 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md">
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInspectedStudent(null);
+                    setInspectedSubjectId(null);
+                  }}
+                  aria-label="العودة إلى حساب ولي الأمر"
+                  className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <ArrowRight className="w-4 h-4 text-[#0F172A] dark:text-white" aria-hidden="true" />
+                </button>
+                <div className="min-w-0">
+                  <h1 className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white truncate">
+                    متابعة التلميذ: {inspectedStudent.name}
+                  </h1>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    عرض الوحدات والدروس وحالة الفهم (للقراءة فقط)
+                  </p>
+                </div>
+              </div>
+
+              {theme && onToggleTheme && (
+                <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="surface" />
+              )}
+            </div>
+          </header>
+        )}
+
+        <main className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-5 sm:pt-7 pb-10 space-y-6">
+          {embeddedInWorkspace && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => {
                   setInspectedStudent(null);
                   setInspectedSubjectId(null);
                 }}
-                aria-label="العودة إلى حساب ولي الأمر"
-                className="min-h-[42px] min-w-[42px] rounded-xl bg-white/12 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F172A] hover:border-[#174A7E] dark:hover:border-blue-400 text-xs font-semibold text-[#0F172A] dark:text-slate-100 inline-flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <ArrowRight className="w-5 h-5 text-white" aria-hidden="true" />
+                <ArrowRight className="w-4 h-4 text-[#174A7E] dark:text-blue-400" aria-hidden="true" />
+                <span>العودة إلى حسابي</span>
               </button>
-              <div className="min-w-0">
-                <h1 className="text-lg font-bold text-white truncate">
+              <div className="text-left min-w-0">
+                <h1 className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white truncate">
                   متابعة التلميذ: {inspectedStudent.name}
                 </h1>
-                <p className="text-xs text-blue-100/90 truncate">
-                  عرض الوحدات والدروس وحالة الفهم (للقراءة فقط)
-                </p>
               </div>
             </div>
+          )}
 
-            {theme && onToggleTheme && (
-              <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="header" />
-            )}
-          </div>
-        </header>
-
-        <main className="max-w-5xl mx-auto px-4 sm:px-6 pt-6 pb-12 space-y-6">
           <div
             role="note"
-            className="rounded-2xl bg-[#E8F1FA] dark:bg-[#13263E] border border-[#3979B9]/25 dark:border-[#3979B9]/40 p-4 text-xs sm:text-sm text-[#174A7E] dark:text-blue-200 leading-relaxed"
+            className="rounded-2xl bg-blue-50/75 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/60 p-4 text-xs sm:text-sm text-[#174A7E] dark:text-blue-200 leading-relaxed"
           >
             يعرض هذا القسم الدروس التي حدد ابنك فيها حالة فهمه مباشرة، ولا يمكن تعديلها من حساب ولي الأمر.
           </div>
 
-          <div className="bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200 dark:border-slate-700/80 p-4 space-y-3">
-            <p className="text-xs font-bold text-[#101D30] dark:text-white">
+          <div className="bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200/85 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+            <p className="text-xs font-bold text-[#0F172A] dark:text-white">
               عرض فهرس مستوى: {inspectedGradeLevel}
             </p>
             <div className="flex flex-wrap gap-2">
@@ -480,10 +561,10 @@ export function AccountPortal({
                         setInspectedSubjectId(null);
                         setInspectedGradeLevel(g.gradeLevel);
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
                         inspectedGradeLevel === g.gradeLevel
                           ? 'bg-[#174A7E] border-[#174A7E] text-white'
-                          : 'bg-white dark:bg-[#17253B] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-[#F0F5FA] dark:hover:bg-slate-800'
+                          : 'bg-slate-50 dark:bg-slate-900/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
                       {g.shortLabel}
@@ -497,30 +578,43 @@ export function AccountPortal({
           {inspectedError && (
             <div
               role="alert"
-              className="rounded-2xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 p-4 text-xs sm:text-sm text-red-900 dark:text-red-200"
+              className="rounded-2xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 p-4 text-xs sm:text-sm text-red-900 dark:text-red-200 flex flex-wrap items-center justify-between gap-3"
             >
-              {inspectedError}
+              <span>{inspectedError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  inspectedRetryAttemptRef.current = 0;
+                  setInspectedError(null);
+                  setInspectedRetryKey((prev) => prev + 1);
+                }}
+                className="min-h-[36px] px-3.5 py-1 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer shrink-0 transition-colors"
+              >
+                إعادة المحاولة
+              </button>
             </div>
           )}
 
           <section aria-labelledby="parent-student-subjects-heading" className="space-y-4">
             <h2
               id="parent-student-subjects-heading"
-              className="text-base sm:text-lg font-bold text-[#101D30] dark:text-white"
+              className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white"
             >
               فهرس المواد للتلميذ
             </h2>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5">
               {inspectedSubjects.map((subject) => {
                 const counts = countLessonStatusesForSubject(subject, inspectedProgress);
                 const unitCount = groupLessonsByUnit(subject.lessons).length;
                 const subjectAccordionOpen = Boolean(expandedNeedsHelpSubjects[subject.subjectId]);
+                const subjectPct =
+                  counts.total > 0 ? Math.round((counts.understood / counts.total) * 100) : 0;
 
                 return (
                   <div
                     key={subject.subjectId}
-                    className="group bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200/90 dark:border-slate-700/80 hover:border-[#3979B9] dark:hover:border-[#60A5FA] shadow-xs hover:shadow-md overflow-hidden transition-all flex flex-col"
+                    className="group bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200/85 dark:border-slate-800 hover:border-[#174A7E]/60 dark:hover:border-blue-400/60 overflow-hidden transition-colors flex flex-col min-w-0"
                   >
                     <button
                       type="button"
@@ -528,43 +622,52 @@ export function AccountPortal({
                       className="text-right flex-1 flex flex-col cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E]"
                     >
                       <div
-                        className={`w-full h-28 sm:h-36 ${getSubjectBannerBg(subject.iconKey)} flex items-center justify-center p-3 sm:p-4 group-hover:scale-[1.02] transition-transform relative`}
+                        className={`w-full h-24 sm:h-32 ${getSubjectBannerBg(subject.iconKey)} flex items-center justify-center p-2.5 sm:p-4 relative overflow-hidden`}
                       >
                         <SubjectBannerIllustration
                           iconKey={subject.iconKey}
-                          className="w-28 h-20 sm:w-32 sm:h-24"
+                          className="w-20 h-16 sm:w-28 sm:h-20 group-hover:scale-[1.03] transition-transform"
                         />
                         {subject.verificationStatus === 'partial' && (
-                          <span className="absolute top-2 left-2 rounded-md bg-amber-100/95 dark:bg-amber-950/90 text-amber-800 dark:text-amber-200 border border-amber-300/70 dark:border-amber-700 px-1.5 py-0.5 text-[10px] font-semibold">
+                          <span className="absolute top-2 left-2 rounded-md bg-white/85 dark:bg-slate-900/80 text-amber-800 dark:text-amber-300 px-1.5 py-0.5 text-[10px] font-semibold">
                             حسب التدرج
                           </span>
                         )}
                       </div>
 
-                      <div className="w-full p-4 bg-white dark:bg-[#131F31] text-center space-y-1.5 flex-1 flex flex-col justify-between">
-                        <h3 className="text-sm sm:text-base font-bold text-[#101D30] dark:text-white truncate">
-                          {subject.title}
-                        </h3>
-                        <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                          <span>{formatUnitCountArabic(unitCount)}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{formatLessonCountArabic(subject.lessonCount)}</span>
+                      <div className="w-full p-3.5 sm:p-4 bg-white dark:bg-[#0F172A] space-y-2.5 flex-1 flex flex-col justify-between min-w-0">
+                        <div className="space-y-1">
+                          <h3 className="text-sm sm:text-base font-bold text-[#0F172A] dark:text-white truncate">
+                            {subject.title}
+                          </h3>
+                          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                            {formatUnitCountArabic(unitCount)} · {formatLessonCountArabic(subject.lessonCount)}
+                          </p>
                         </div>
-                        <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5 text-[11px] font-semibold tabular-nums">
-                          <span className="text-emerald-700 dark:text-emerald-400">
-                            فهمت {counts.understood}/{counts.total}
-                          </span>
-                          {counts.needsHelp > 0 && (
-                            <span className="rounded-md bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70 px-1.5 py-0.5">
-                              مساعدة: {counts.needsHelp}
+
+                        <div className="space-y-1.5 pt-1">
+                          <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all"
+                              style={{ width: `${subjectPct}%` }}
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold tabular-nums">
+                            <span className="text-emerald-700 dark:text-emerald-400">
+                              فهمت {counts.understood}/{counts.total}
                             </span>
-                          )}
+                            {counts.needsHelp > 0 && (
+                              <span className="text-rose-700 dark:text-rose-300">
+                                مساعدة: {counts.needsHelp}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </button>
 
                     {counts.needsHelp > 0 && (
-                      <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-800 bg-rose-50/40 dark:bg-rose-950/20 flex items-center justify-between gap-2">
+                      <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-800 bg-rose-50/45 dark:bg-rose-950/20 flex items-center justify-between gap-2 min-w-0">
                         <span className="text-[11px] font-bold text-rose-700 dark:text-rose-300 truncate">
                           تفاصيل لم أفهم ({counts.needsHelp})
                         </span>
@@ -588,6 +691,12 @@ export function AccountPortal({
             progressById={inspectedProgress}
             hasLinkedStudent={true}
             studentName={inspectedStudent.name}
+            gradeLevel={inspectedGradeLevel}
+            studentUid={inspectedStudent.uid}
+            canSummarize={isApprovedInspected}
+            canAccessPdf={pdfAllowed}
+            onOpenPricing={onOpenPricing}
+            showTextbookPage={true}
             expandedSubjectIds={expandedNeedsHelpSubjects}
             onToggleSubject={(subjectId) => toggleInspectedNeedsHelpSubject(subjectId, false)}
             onOpenSubject={(subjectId) => setInspectedSubjectId(subjectId)}
@@ -597,7 +706,7 @@ export function AccountPortal({
             <div className="flex items-center justify-between gap-2">
               <h2
                 id="parent-student-activity-heading"
-                className="text-base font-bold text-[#101D30] dark:text-white"
+                className="text-base font-bold text-[#0F172A] dark:text-white"
               >
                 آخر التحديثات
               </h2>
@@ -608,7 +717,7 @@ export function AccountPortal({
               )}
             </div>
 
-            <div className="bg-white dark:bg-[#131F31] rounded-2xl border border-slate-200/90 dark:border-slate-700/80 divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200/85 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
               {recentStudentUpdates.length > 0 ? (
                 recentStudentUpdates.map((item) => {
                   const status = resolveLessonStatus(item);
@@ -621,12 +730,14 @@ export function AccountPortal({
                     <div key={item.progressId} className="p-4 space-y-3">
                       <div className="flex items-start gap-3">
                         <div
-                          className={`w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0 mt-0.5 ${
-                            isUnderstood ? 'bg-emerald-600' : 'bg-rose-600'
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                            isUnderstood
+                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
+                              : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400'
                           }`}
                         >
                           {isUnderstood ? (
-                            <Check className="w-5 h-5 stroke-[2.5]" aria-hidden="true" />
+                            <Check className="w-5 h-5 stroke-[2.25]" aria-hidden="true" />
                           ) : (
                             <AlertTriangle className="w-4 h-4" aria-hidden="true" />
                           )}
@@ -635,17 +746,17 @@ export function AccountPortal({
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2 min-w-0">
-                              <span className="text-sm font-bold text-[#101D30] dark:text-white">
+                              <span className="text-sm font-bold text-[#0F172A] dark:text-white">
                                 {item.subjectTitle}
                               </span>
                               <span
-                                className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                                className={`text-[11px] font-semibold ${
                                   isUnderstood
-                                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70'
-                                    : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800/70'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-rose-700 dark:text-rose-400'
                                 }`}
                               >
-                                {formatLessonStatusArabic(status)}
+                                · {formatLessonStatusArabic(status)}
                               </span>
                               {isNeedsHelp && (
                                 <NeedsHelpArrowButton
@@ -663,7 +774,7 @@ export function AccountPortal({
                           </div>
 
                           {item.unitTitle && (
-                            <p className="text-xs font-medium text-[#3979B9] dark:text-blue-300 truncate">
+                            <p className="text-xs font-medium text-[#174A7E] dark:text-blue-400 truncate">
                               {item.unitTitle}
                             </p>
                           )}
@@ -679,14 +790,23 @@ export function AccountPortal({
 
                       {isNeedsHelp && updateDetailsOpen && (
                         <div id={updatePanelId} className="pr-0 sm:pr-12">
-                          <NeedsHelpLessonDetailsBody record={item} includeSubject={true} />
+                          <NeedsHelpLessonDetailsBody
+                            record={item}
+                            includeSubject={true}
+                            gradeLevel={inspectedGradeLevel}
+                            studentUid={inspectedStudent.uid}
+                            canSummarize={isApprovedInspected}
+                            canAccessPdf={pdfAllowed}
+                            onOpenPricing={onOpenPricing}
+                            showTextbookPage={true}
+                          />
                         </div>
                       )}
                     </div>
                   );
                 })
               ) : (
-                <p className="w-full p-5 text-center text-xs text-slate-500 dark:text-slate-400">
+                <p className="w-full p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                   لم يسجّل التلميذ حالة فهم أي درس بعد.
                 </p>
               )}
@@ -697,172 +817,183 @@ export function AccountPortal({
     );
   }
 
+  const tabs: Array<{ id: PortalTab; label: string }> = [
+    { id: 'linking', label: 'الربط العائلي' },
+    { id: 'profile', label: 'الملف الشخصي' },
+    { id: 'sessions', label: 'سجل الجلسات' },
+    { id: 'security', label: 'أمان الدخول' },
+  ];
+
   return (
-    <div className="min-h-screen bg-[#F0F5FA] dark:bg-[#0B1320] text-[#101D30] dark:text-slate-100 flex flex-col transition-colors">
-      <header className="bg-white dark:bg-[#131F31] border-b border-slate-200 dark:border-slate-700/80 transition-colors">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4 sm:gap-8">
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="w-9 h-9 rounded-xl bg-[#174A7E] flex items-center justify-center">
-              <EduParentLogo className="w-8 h-8 border-0 bg-transparent" />
+    <div
+      className={
+        embeddedInWorkspace
+          ? 'text-[#0F172A] dark:text-slate-100 flex flex-col'
+          : 'min-h-screen bg-[#F8FAFC] dark:bg-[#090F1A] text-[#0F172A] dark:text-slate-100 flex flex-col transition-colors'
+      }
+    >
+      {!embeddedInWorkspace && (
+        <header className="bg-white/95 dark:bg-[#0F172A]/95 border-b border-slate-200/85 dark:border-slate-800 backdrop-blur-md transition-colors">
+          <div className="max-w-6xl mx-auto px-3.5 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#174A7E] flex items-center justify-center shrink-0">
+                <EduParentLogo className="w-7 h-7" />
+              </div>
+              <div className="leading-tight">
+                <span className="block text-base font-bold tracking-tight text-[#0F172A] dark:text-white whitespace-nowrap">
+                  EduParent
+                </span>
+                <span className="block text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                  {profile.role === 'parent' ? 'حساب ولي الأمر' : 'إدارة الحساب'}
+                </span>
+              </div>
             </div>
-            <div className="leading-tight">
-              <span className="block text-base font-bold tracking-tight text-[#101D30] dark:text-white whitespace-nowrap">
-                EduParent
-              </span>
-              <span className="block text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                {profile.role === 'parent' ? 'حساب ولي الأمر' : 'إدارة الحساب'}
-              </span>
-            </div>
-          </div>
 
-          <nav aria-label="أقسام الحساب" className="hidden md:flex items-center gap-6">
-            <button
-              type="button"
-              onClick={() => setActiveTab('linking')}
-              className={`py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                activeTab === 'linking'
-                  ? 'border-[#174A7E] dark:border-[#60A5FA] text-slate-900 dark:text-white'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
+            <nav
+              aria-label="أقسام الحساب"
+              className="hidden md:flex items-center gap-1 p-1 rounded-xl bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70"
             >
-              الربط العائلي
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('profile')}
-              className={`py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                activeTab === 'profile'
-                  ? 'border-[#174A7E] dark:border-[#60A5FA] text-slate-900 dark:text-white'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              الملف الشخصي
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('sessions')}
-              className={`py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                activeTab === 'sessions'
-                  ? 'border-[#174A7E] dark:border-[#60A5FA] text-slate-900 dark:text-white'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              سجل الجلسات
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('security')}
-              className={`py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                activeTab === 'security'
-                  ? 'border-[#174A7E] dark:border-[#60A5FA] text-slate-900 dark:text-white'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              أمان الدخول
-            </button>
-          </nav>
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeTab === tab.id
+                      ? 'bg-white dark:bg-[#0F172A] text-[#174A7E] dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {theme && onToggleTheme && (
-              <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="surface" />
-            )}
-
-            <button
-              type="button"
-              onClick={() => void handleSignOutClick()}
-              disabled={isSigningOut}
-              className="min-h-[40px] px-3.5 sm:px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E] focus-visible:ring-offset-2 disabled:opacity-60"
-            >
-              {isSigningOut ? (
-                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <LogOut className="w-4 h-4" aria-hidden="true" />
+            <div className="flex items-center gap-2 shrink-0">
+              {theme && onToggleTheme && (
+                <ThemeToggleButton theme={theme} onToggle={onToggleTheme} variant="surface" />
               )}
-              <span>تسجيل الخروج</span>
-            </button>
+
+              <button
+                type="button"
+                onClick={() => void handleSignOutClick()}
+                disabled={isSigningOut}
+                aria-label="تسجيل الخروج"
+                className="min-h-[40px] px-3 sm:px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E] disabled:opacity-60"
+              >
+                {isSigningOut ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span className="hidden min-[400px]:inline">تسجيل الخروج</span>
+              </button>
+            </div>
           </div>
-        </div>
 
-        <nav
-          aria-label="تصفح الأقسام على الجوال"
-          className="md:hidden px-6 pb-3 flex items-center gap-4 overflow-x-auto border-t border-slate-100 dark:border-slate-800 pt-2"
-        >
-          <button
-            type="button"
-            onClick={() => setActiveTab('linking')}
-            className={`min-h-[36px] px-2 text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 ${
-              activeTab === 'linking'
-                ? 'border-[#174A7E] dark:border-[#60A5FA] text-slate-900 dark:text-white'
-                : 'border-transparent text-slate-600 dark:text-slate-400'
-            }`}
+          <nav
+            aria-label="تصفح الأقسام على الجوال"
+            className="md:hidden px-3 pb-2.5 grid grid-cols-2 min-[420px]:grid-cols-4 gap-1.5 border-t border-slate-100 dark:border-slate-800 pt-2"
           >
-            الربط العائلي
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('profile')}
-            className={`min-h-[36px] px-2 text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 ${
-              activeTab === 'profile'
-                ? 'border-[#174A7E] dark:border-[#60A5FA] text-slate-900 dark:text-white'
-                : 'border-transparent text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            الملف الشخصي
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('sessions')}
-            className={`min-h-[36px] px-2 text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 ${
-              activeTab === 'sessions'
-                ? 'border-[#174A7E] dark:border-[#60A5FA] text-slate-900 dark:text-white'
-                : 'border-transparent text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            سجل الجلسات
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('security')}
-            className={`min-h-[36px] px-2 text-xs font-semibold whitespace-nowrap shrink-0 border-b-2 ${
-              activeTab === 'security'
-                ? 'border-[#174A7E] dark:border-[#60A5FA] text-slate-900 dark:text-white'
-                : 'border-transparent text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            أمان الدخول
-          </button>
-        </nav>
-      </header>
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold whitespace-nowrap text-center cursor-pointer transition-colors ${
+                  activeTab === tab.id
+                    ? 'bg-[#174A7E] text-white'
+                    : 'bg-slate-50 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+        </header>
+      )}
 
-      <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-8 sm:py-10 space-y-8">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3.5 sm:px-6 pt-5 sm:pt-7 pb-8 space-y-6">
+        {embeddedInWorkspace && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h1 className="text-xl sm:text-2xl font-bold text-[#0F172A] dark:text-white tracking-tight">
+                  حسابي وإدارة الربط
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                  إدارة الربط العائلي، بيانات الملف الشخصي، واشتراك الحساب
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleSignOutClick()}
+                disabled={isSigningOut}
+                aria-label="تسجيل الخروج"
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F172A] hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:border-rose-200 dark:hover:border-rose-800/60 text-slate-700 dark:text-slate-200 hover:text-rose-700 dark:hover:text-rose-300 text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+              >
+                {isSigningOut ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>تسجيل الخروج</span>
+              </button>
+            </div>
+
+            <nav
+              aria-label="أقسام الحساب"
+              className="grid grid-cols-2 sm:inline-flex gap-1.5 sm:gap-1 p-1.5 rounded-2xl bg-slate-200/65 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800"
+            >
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  aria-current={activeTab === tab.id ? 'page' : undefined}
+                  className={`min-h-[40px] px-3.5 sm:px-4 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    activeTab === tab.id
+                      ? 'bg-white dark:bg-[#0F172A] text-[#174A7E] dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+          </div>
+        )}
+
+        {/* Account Summary Card */}
         <section
           aria-label="ملخص الحساب المتصل"
-          className="bg-white dark:bg-[#131F31] border border-slate-200 dark:border-slate-700/80 rounded-2xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6"
+          className="bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:gap-6"
         >
-          <div className="flex items-center gap-4 sm:gap-5 min-w-0">
+          <div className="flex items-center gap-4 min-w-0">
             {profile.photoURL && !avatarFailed ? (
               <img
                 src={profile.photoURL}
                 alt={`الصورة الشخصية لحساب ${effectiveDisplayName}`}
                 referrerPolicy="no-referrer"
                 onError={() => setAvatarFailed(true)}
-                className="w-16 h-16 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                className="w-16 h-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
               />
             ) : (
-              <div className="w-16 h-16 rounded-xl bg-[#174A7E] text-white flex items-center justify-center text-xl font-bold shrink-0">
+              <div className="w-16 h-16 rounded-2xl bg-[#174A7E] text-white flex items-center justify-center text-xl font-bold shrink-0">
                 {avatarInitial}
               </div>
             )}
 
             <div className="min-w-0 space-y-1">
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white truncate">
+              <h2 className="text-lg sm:text-xl font-bold text-[#0F172A] dark:text-white truncate">
                 {effectiveDisplayName}
-              </h1>
-              <p className="text-sm text-slate-600 dark:text-slate-300 font-mono truncate" dir="ltr">
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 font-mono truncate" dir="ltr">
                 {profile.email}
               </p>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 pt-0.5">
-                <span className="font-semibold text-[#174A7E] dark:text-blue-300">{roleLabel}</span>
+                <span className="font-semibold text-[#174A7E] dark:text-blue-400">{roleLabel}</span>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1.5">
                   {profile.providerId === 'google.com' && <GoogleLogo className="w-3.5 h-3.5" />}
@@ -880,16 +1011,16 @@ export function AccountPortal({
             <button
               type="button"
               onClick={() => void handleCopyUid()}
-              className="min-h-[40px] px-4 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-medium inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E]"
+              className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0F172A] dark:text-slate-100 text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174A7E]"
             >
               {copiedUid ? (
                 <>
-                  <Check className="w-4 h-4 text-green-700 dark:text-emerald-400" aria-hidden="true" />
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
                   <span>تم نسخ المعرّف</span>
                 </>
               ) : (
                 <>
-                  <Copy className="w-4 h-4 text-slate-600 dark:text-slate-300" aria-hidden="true" />
+                  <Copy className="w-4 h-4 text-slate-500 dark:text-slate-300" aria-hidden="true" />
                   <span>نسخ معرّف الحساب</span>
                 </>
               )}
@@ -897,13 +1028,65 @@ export function AccountPortal({
           </div>
         </section>
 
+        {/* Plan & Subscription Summary */}
+        <section
+          aria-label="ملخص الخطة والاشتراك"
+          className="bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4"
+        >
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 className="text-sm font-bold text-[#0F172A] dark:text-white">
+                الخطة الحالية
+              </h2>
+              <span className="text-xs font-bold text-[#174A7E] dark:text-blue-400">
+                {planStatusLabel}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {profile.role === 'parent'
+                ? effectivePlan === 'premium'
+                  ? `الأبناء المرتبطون: ${approvedLinkedCount} (متعدد التلاميذ حتى ${maxLinkedStudents}) · الكتب المدرسية PDF مفعّلة`
+                  : `الأبناء المرتبطون: ${approvedLinkedCount}/${maxLinkedStudents} · الكتب المدرسية PDF ${pdfAllowed ? 'مفعّلة' : 'غير متاحة في الخطة المجانية'}`
+                : pdfAllowed
+                  ? 'عرض الكتب المدرسية PDF مفعّل ضمن هذا الحساب.'
+                  : 'تتيح الخطة المجانية Free متابعة الدروس وإرسال الملاحظات بدون الكتب المدرسية PDF.'}
+            </p>
+            {isPendingPaidPlan && (
+              <p className="text-xs text-amber-800 dark:text-amber-300">
+                يمكنك الآن تفعيل خطة {profile.requestedPlan === 'premium' ? 'Premium' : 'Pro'} مجاناً مباشرة من صفحة الاشتراكات دون أي دفع.
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onOpenPricing && (
+              <button
+                type="button"
+                onClick={onOpenPricing}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#174A7E] hover:bg-[#103861] text-white text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
+              >
+                عرض خطط الاشتراك
+              </button>
+            )}
+            {onOpenLanding && (
+              <button
+                type="button"
+                onClick={onOpenLanding}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 hover:bg-slate-50 dark:hover:bg-slate-800 text-[#0F172A] dark:text-slate-100 text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
+              >
+                الصفحة الرئيسية
+              </button>
+            )}
+          </div>
+        </section>
+
         {activeTab === 'linking' && (
-          <section aria-labelledby="linking-heading" className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            <div className="lg:col-span-5 bg-white dark:bg-[#131F31] border border-slate-200 dark:border-slate-700/80 rounded-2xl p-6 space-y-5">
+          <section aria-labelledby="linking-heading" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-5 bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
               {profile.role === 'parent' ? (
                 <>
                   <div className="space-y-1">
-                    <h2 id="linking-heading" className="text-base font-semibold text-slate-900 dark:text-white">
+                    <h2 id="linking-heading" className="text-base font-bold text-[#0F172A] dark:text-white">
                       رمز الربط الخاص بولي الأمر
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
@@ -913,7 +1096,7 @@ export function AccountPortal({
 
                   {activeGeneratedCode ? (
                     <div className="space-y-3">
-                      <div className="p-4 rounded-xl bg-[#F4F7FB] dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 text-center">
+                      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center">
                         <span
                           dir="ltr"
                           className="font-mono text-2xl font-bold tracking-wider text-[#174A7E] dark:text-blue-300 select-all"
@@ -927,7 +1110,7 @@ export function AccountPortal({
                       <button
                         type="button"
                         onClick={() => void handleCopyLinkCode()}
-                        className="w-full min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 hover:bg-slate-50 dark:hover:bg-slate-800 text-[#0F172A] dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                       >
                         {copiedCode ? (
                           <>
@@ -936,14 +1119,14 @@ export function AccountPortal({
                           </>
                         ) : (
                           <>
-                            <Copy className="w-4 h-4 text-slate-600 dark:text-slate-300" aria-hidden="true" />
+                            <Copy className="w-4 h-4 text-slate-500 dark:text-slate-300" aria-hidden="true" />
                             <span>نسخ رمز الربط</span>
                           </>
                         )}
                       </button>
                     </div>
                   ) : (
-                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                       {profile.activeLinkCodeExpiresAtMs &&
                       profile.activeLinkCodeExpiresAtMs > Date.now()
                         ? `يوجد رمز ربط نشط حالياً (صالح حتى ${formatArabicDateTime(
@@ -970,7 +1153,7 @@ export function AccountPortal({
               ) : (
                 <>
                   <div className="space-y-1">
-                    <h2 id="linking-heading" className="text-base font-semibold text-slate-900 dark:text-white">
+                    <h2 id="linking-heading" className="text-base font-bold text-[#0F172A] dark:text-white">
                       الربط بحساب ولي الأمر
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
@@ -980,7 +1163,7 @@ export function AccountPortal({
 
                   <form onSubmit={(e) => void handleStudentLinkSubmit(e)} className="space-y-4">
                     <div className="space-y-1.5">
-                      <label htmlFor="portal-parent-code" className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                      <label htmlFor="portal-parent-code" className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                         رمز ولي الأمر
                       </label>
                       <div className="relative">
@@ -993,7 +1176,7 @@ export function AccountPortal({
                           placeholder="XXXX-XXXX"
                           maxLength={12}
                           disabled={linkActionBusy}
-                          className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] font-mono text-base tracking-widest text-center text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
+                          className="w-full min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 font-mono text-base tracking-widest text-center text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E]"
                         />
                         <KeyRound
                           className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1028,19 +1211,28 @@ export function AccountPortal({
               )}
             </div>
 
-            <div className="lg:col-span-7 bg-white dark:bg-[#131F31] border border-slate-200 dark:border-slate-700/80 rounded-2xl overflow-hidden">
-              <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2.5">
-                  <Users className="w-4 h-4 text-[#174A7E] dark:text-blue-300" aria-hidden="true" />
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                    {profile.role === 'parent' ? 'طلبات الربط والأبناء' : 'حالة الربط بولي الأمر'}
-                  </h2>
+            <div className="lg:col-span-7 bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl overflow-hidden">
+              <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="flex items-center gap-2.5">
+                    <Users className="w-4 h-4 text-[#174A7E] dark:text-blue-400 shrink-0" aria-hidden="true" />
+                    <h2 className="text-base font-bold text-[#0F172A] dark:text-white">
+                      {profile.role === 'parent' ? 'طلبات الربط والأبناء' : 'حالة الربط بولي الأمر'}
+                    </h2>
+                  </div>
+                  {profile.role === 'parent' && (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {effectivePlan === 'premium'
+                        ? `عدد الأبناء المرتبطين: ${approvedLinkedCount} (الحد الأقصى ${maxLinkedStudents})`
+                        : `حد الخطة الحالية: ${approvedLinkedCount}/${maxLinkedStudents} تلميذ`}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
                   onClick={() => void onRefreshLinks()}
                   disabled={linksLoading}
-                  className="min-h-[34px] px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0 transition-colors"
                 >
                   تحديث
                 </button>
@@ -1048,14 +1240,14 @@ export function AccountPortal({
 
               {linksLoading ? (
                 <div className="p-6 space-y-3" aria-busy="true">
-                  <div className="h-12 bg-slate-100 dark:bg-slate-800 rounded-lg animate-pulse" />
-                  <div className="h-12 bg-slate-100 dark:bg-slate-800 rounded-lg animate-pulse" />
+                  <div className="h-12 bg-slate-100 dark:bg-slate-800 rounded-xl animate-pulse" />
+                  <div className="h-12 bg-slate-100 dark:bg-slate-800 rounded-xl animate-pulse" />
                 </div>
               ) : linksError ? (
                 <div className="p-8 text-center text-sm text-red-700 dark:text-red-400">{linksError}</div>
               ) : links.length === 0 ? (
                 <div className="p-10 text-center space-y-1.5">
-                  <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  <p className="text-sm font-semibold text-[#0F172A] dark:text-slate-200">
                     {profile.role === 'parent'
                       ? 'لا توجد طلبات ربط أو أبناء مرتبطين بعد'
                       : 'لم تقم بإرسال طلب ربط بعد'}
@@ -1067,16 +1259,16 @@ export function AccountPortal({
                   </p>
                 </div>
               ) : (
-                <ul className="divide-y divide-slate-200 dark:divide-slate-700/80">
+                <ul className="divide-y divide-slate-100 dark:divide-slate-800">
                   {links.map((link) => {
                     const statusInfo = formatLinkStatusText(link.status);
                     return (
                       <li
                         key={link.linkId}
-                        className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                        className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
                       >
                         <div className="space-y-1 min-w-0">
-                          <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          <p className="text-sm font-bold text-[#0F172A] dark:text-white truncate">
                             {profile.role === 'parent' ? link.studentName : link.parentName}
                           </p>
                           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -1091,12 +1283,12 @@ export function AccountPortal({
                         </div>
 
                         {profile.role === 'parent' && link.status === 'pending' && (
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                             <button
                               type="button"
                               onClick={() => void handleLinkDecision(link.linkId, 'approved')}
                               disabled={linkActionBusy}
-                              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#174A7E] hover:bg-[#103861] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              className="flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl bg-[#174A7E] hover:bg-[#103861] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                             >
                               <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>قبول</span>
@@ -1105,7 +1297,7 @@ export function AccountPortal({
                               type="button"
                               onClick={() => void handleLinkDecision(link.linkId, 'rejected')}
                               disabled={linkActionBusy}
-                              className="min-h-[36px] px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/50 text-red-700 dark:text-red-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              className="flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 hover:bg-red-50 dark:hover:bg-red-950/50 text-red-700 dark:text-red-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                             >
                               <UserX className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>رفض</span>
@@ -1114,7 +1306,7 @@ export function AccountPortal({
                         )}
 
                         {profile.role === 'parent' && link.status === 'approved' && (
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                             <button
                               type="button"
                               onClick={() => {
@@ -1126,7 +1318,7 @@ export function AccountPortal({
                                   name: link.studentName,
                                 });
                               }}
-                              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-[#174A7E] hover:bg-[#103861] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              className="flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl bg-[#174A7E] hover:bg-[#103861] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                             >
                               <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>متابعة الدروس</span>
@@ -1135,7 +1327,7 @@ export function AccountPortal({
                               type="button"
                               onClick={() => void handleLinkDecision(link.linkId, 'revoked')}
                               disabled={linkActionBusy}
-                              className="min-h-[36px] px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-red-50 dark:hover:bg-red-950/50 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer"
+                              className="flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 hover:bg-red-50 dark:hover:bg-red-950/50 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer transition-colors"
                             >
                               إلغاء الربط
                             </button>
@@ -1153,29 +1345,29 @@ export function AccountPortal({
         {activeTab === 'profile' && (
           <section
             aria-labelledby="profile-section-heading"
-            className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+            className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
           >
-            <div className="lg:col-span-5 bg-white dark:bg-[#131F31] border border-slate-200 dark:border-slate-700/80 rounded-2xl p-6 space-y-5">
-              <h2 id="profile-section-heading" className="text-base font-semibold text-slate-900 dark:text-white">
+            <div className="lg:col-span-5 bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
+              <h2 id="profile-section-heading" className="text-base font-bold text-[#0F172A] dark:text-white">
                 بيانات الهوية الأساسية
               </h2>
 
-              <dl className="divide-y divide-slate-200 dark:divide-slate-700/80 text-sm">
+              <dl className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                 <div className="py-3 flex items-center justify-between gap-4">
                   <dt className="text-slate-500 dark:text-slate-400 shrink-0">نوع الحساب</dt>
-                  <dd className="font-semibold text-[#174A7E] dark:text-blue-300">{roleLabel}</dd>
+                  <dd className="font-semibold text-[#174A7E] dark:text-blue-400">{roleLabel}</dd>
                 </div>
                 {profile.role === 'student' && (
                   <div className="py-3 flex items-center justify-between gap-4">
                     <dt className="text-slate-500 dark:text-slate-400 shrink-0">المستوى الدراسي</dt>
-                    <dd className="font-semibold text-slate-900 dark:text-white">
+                    <dd className="font-semibold text-[#0F172A] dark:text-white">
                       {findGradeOption(profile.gradeLevel).gradeLevel}
                     </dd>
                   </div>
                 )}
                 <div className="py-3 flex items-center justify-between gap-4">
                   <dt className="text-slate-500 dark:text-slate-400 shrink-0">الاسم المسجّل</dt>
-                  <dd className="font-medium text-slate-900 dark:text-slate-100 truncate">{profile.displayName}</dd>
+                  <dd className="font-medium text-[#0F172A] dark:text-slate-100 truncate">{profile.displayName}</dd>
                 </div>
                 <div className="py-3 flex items-center justify-between gap-4">
                   <dt className="text-slate-500 dark:text-slate-400 shrink-0">البريد الإلكتروني</dt>
@@ -1185,13 +1377,13 @@ export function AccountPortal({
                 </div>
                 <div className="py-3 flex items-center justify-between gap-4">
                   <dt className="text-slate-500 dark:text-slate-400 shrink-0">تاريخ الإنشاء</dt>
-                  <dd className="text-xs text-slate-800 dark:text-slate-300 tabular-nums">
+                  <dd className="text-xs text-slate-700 dark:text-slate-300 tabular-nums">
                     {formatArabicDateTime(profile.createdAtMs)}
                   </dd>
                 </div>
                 <div className="py-3 flex items-center justify-between gap-4">
                   <dt className="text-slate-500 dark:text-slate-400 shrink-0">آخر تسجيل دخول</dt>
-                  <dd className="text-xs text-slate-800 dark:text-slate-300 tabular-nums">
+                  <dd className="text-xs text-slate-700 dark:text-slate-300 tabular-nums">
                     {formatArabicDateTime(profile.lastLoginAtMs)}
                   </dd>
                 </div>
@@ -1200,10 +1392,10 @@ export function AccountPortal({
 
             <form
               onSubmit={(e) => void handleSubmitPreferences(e)}
-              className="lg:col-span-7 bg-white dark:bg-[#131F31] border border-slate-200 dark:border-slate-700/80 rounded-2xl p-6 space-y-6"
+              className="lg:col-span-7 bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-6"
             >
               <div className="space-y-1">
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                <h2 className="text-base font-bold text-[#0F172A] dark:text-white">
                   تفضيلات الملف الشخصي
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1213,8 +1405,8 @@ export function AccountPortal({
 
               <div className="space-y-4">
                 {profile.role === 'student' && onUpdateGradeLevel && (
-                  <div className="space-y-2.5 p-4 rounded-xl bg-[#F0F5FA]/70 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700">
-                    <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  <div className="space-y-2.5 p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+                    <p className="text-xs sm:text-sm font-semibold text-[#0F172A] dark:text-slate-200">
                       الطور التعليمي والسنة الدراسية
                     </p>
                     <div className="grid grid-cols-3 gap-2">
@@ -1229,10 +1421,10 @@ export function AccountPortal({
                               setDraftGradeLevel(grades[0].gradeLevel);
                             }
                           }}
-                          className={`min-h-[38px] px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                          className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
                             draftStageId === stage.id
                               ? 'bg-[#174A7E] border-[#174A7E] text-white'
-                              : 'bg-white dark:bg-[#17253B] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              : 'bg-white dark:bg-[#0F172A] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                           }`}
                         >
                           {stage.shortLabel}
@@ -1245,10 +1437,10 @@ export function AccountPortal({
                           key={opt.code}
                           type="button"
                           onClick={() => setDraftGradeLevel(opt.gradeLevel)}
-                          className={`min-h-[36px] px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                          className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
                             draftGradeLevel === opt.gradeLevel
-                              ? 'bg-[#E8F1FA] dark:bg-[#1B3A5C] border-[#174A7E] dark:border-[#60A5FA] text-[#174A7E] dark:text-blue-200 font-bold'
-                              : 'bg-white dark:bg-[#17253B] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                              ? 'bg-blue-50 dark:bg-blue-950/60 border-[#174A7E] dark:border-blue-400 text-[#174A7E] dark:text-blue-200 font-bold'
+                              : 'bg-white dark:bg-[#0F172A] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                           }`}
                         >
                           {opt.shortLabel}
@@ -1260,7 +1452,7 @@ export function AccountPortal({
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label htmlFor="nickname-input" className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                    <label htmlFor="nickname-input" className="text-xs sm:text-sm font-semibold text-[#0F172A] dark:text-slate-200">
                       الاسم المختصر
                     </label>
                     <span className="text-xs font-mono text-slate-400 tabular-nums">
@@ -1274,13 +1466,13 @@ export function AccountPortal({
                     maxLength={PROFILE_LIMITS.NICKNAME_MAX}
                     onChange={(e) => setNickname(e.target.value)}
                     placeholder="مثال: جواد"
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E] focus:border-[#174A7E]"
+                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 text-sm text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E] focus:border-[#174A7E]"
                   />
                 </div>
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <label htmlFor="bio-input" className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                    <label htmlFor="bio-input" className="text-xs sm:text-sm font-semibold text-[#0F172A] dark:text-slate-200">
                       نبذة شخصية
                     </label>
                     <span className="text-xs font-mono text-slate-400 tabular-nums">
@@ -1294,7 +1486,7 @@ export function AccountPortal({
                     maxLength={PROFILE_LIMITS.BIO_MAX}
                     onChange={(e) => setBio(e.target.value)}
                     placeholder="أضف ملاحظة قصيرة عن حسابك..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F172A] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E] focus:border-[#174A7E] resize-y"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 text-sm text-[#0F172A] dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174A7E] focus:border-[#174A7E] resize-y"
                   />
                 </div>
               </div>
@@ -1304,7 +1496,7 @@ export function AccountPortal({
                   role="status"
                   className={`text-xs font-medium ${
                     saveFeedback.type === 'success'
-                      ? 'text-green-700 dark:text-emerald-400'
+                      ? 'text-emerald-700 dark:text-emerald-400'
                       : 'text-red-700 dark:text-red-400'
                   }`}
                 >
@@ -1329,11 +1521,11 @@ export function AccountPortal({
         {activeTab === 'sessions' && (
           <section
             aria-labelledby="sessions-section-heading"
-            className="bg-white dark:bg-[#131F31] border border-slate-200 dark:border-slate-700/80 rounded-2xl overflow-hidden"
+            className="bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl overflow-hidden"
           >
-            <div className="px-6 py-5 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-4">
+            <div className="px-4 sm:px-6 py-4 sm:py-5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 id="sessions-section-heading" className="text-base font-semibold text-slate-900 dark:text-white">
+                <h2 id="sessions-section-heading" className="text-base font-bold text-[#0F172A] dark:text-white">
                   سجل جلسات الدخول
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -1344,7 +1536,7 @@ export function AccountPortal({
                 type="button"
                 onClick={() => void onRefreshSessions()}
                 disabled={sessionsLoading}
-                className="min-h-[36px] px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
               >
                 تحديث السجل
               </button>
@@ -1352,8 +1544,8 @@ export function AccountPortal({
 
             {sessionsLoading ? (
               <div className="p-6 space-y-3" aria-busy="true">
-                <div className="h-10 bg-slate-100 dark:bg-slate-800 rounded-md animate-pulse" />
-                <div className="h-10 bg-slate-100 dark:bg-slate-800 rounded-md animate-pulse" />
+                <div className="h-12 bg-slate-100 dark:bg-slate-800 rounded-xl animate-pulse" />
+                <div className="h-12 bg-slate-100 dark:bg-slate-800 rounded-xl animate-pulse" />
               </div>
             ) : sessionsError ? (
               <div className="p-8 text-center space-y-3">
@@ -1361,7 +1553,7 @@ export function AccountPortal({
                 <button
                   type="button"
                   onClick={() => void onRefreshSessions()}
-                  className="min-h-[40px] px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-700 text-white text-xs font-medium"
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-700 text-white text-xs font-medium cursor-pointer"
                 >
                   إعادة المحاولة
                 </button>
@@ -1373,48 +1565,89 @@ export function AccountPortal({
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-right border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-[#0F172A]/70 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                      <th className="py-3 px-6">الجهاز والمتصفح</th>
-                      <th className="py-3 px-6">المزود</th>
-                      <th className="py-3 px-6">وقت الدخول</th>
-                      <th className="py-3 px-6 text-left">إجراء</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-700/80 text-sm">
-                    {sessions.map((session) => (
-                      <tr key={session.sessionId} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors">
-                        <td className="py-3 px-6 font-medium text-slate-900 dark:text-slate-100">
+              <>
+                {/* Mobile Cards View (zero horizontal scroll) */}
+                <ul className="sm:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                  {sessions.map((session) => (
+                    <li key={session.sessionId} className="p-4 flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-sm font-bold text-[#0F172A] dark:text-white break-words">
                           {session.deviceLabel}
-                        </td>
-                        <td className="py-3 px-6 font-mono text-xs text-slate-600 dark:text-slate-300" dir="ltr">
-                          {session.providerId}
-                        </td>
-                        <td className="py-3 px-6 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                          {formatArabicDateTime(session.createdAtMs)}
-                        </td>
-                        <td className="py-3 px-6 text-left">
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveSession(session.sessionId)}
-                            disabled={deletingSessionId === session.sessionId}
-                            aria-label={`حذف سجل الجلسة ${session.deviceLabel}`}
-                            className="p-2 rounded-md text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer disabled:opacity-50"
-                          >
-                            {deletingSessionId === session.sessionId ? (
-                              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                            ) : (
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            )}
-                          </button>
-                        </td>
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                          <span className="font-mono" dir="ltr">
+                            {session.providerId}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">
+                            {formatArabicDateTime(session.createdAtMs)}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveSession(session.sessionId)}
+                        disabled={deletingSessionId === session.sessionId}
+                        aria-label={`حذف سجل الجلسة ${session.deviceLabel}`}
+                        className="min-h-[40px] min-w-[40px] rounded-xl text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        {deletingSessionId === session.sessionId ? (
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+
+                {/* Desktop Table View */}
+                <div className="hidden sm:block overflow-x-auto">
+                  <table className="w-full text-right border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        <th className="py-3 px-6">الجهاز والمتصفح</th>
+                        <th className="py-3 px-6">المزود</th>
+                        <th className="py-3 px-6">وقت الدخول</th>
+                        <th className="py-3 px-6 text-left">إجراء</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                      {sessions.map((session) => (
+                        <tr
+                          key={session.sessionId}
+                          className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors"
+                        >
+                          <td className="py-3.5 px-6 font-medium text-[#0F172A] dark:text-slate-100">
+                            {session.deviceLabel}
+                          </td>
+                          <td className="py-3.5 px-6 font-mono text-xs text-slate-600 dark:text-slate-300" dir="ltr">
+                            {session.providerId}
+                          </td>
+                          <td className="py-3.5 px-6 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                            {formatArabicDateTime(session.createdAtMs)}
+                          </td>
+                          <td className="py-3.5 px-6 text-left">
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveSession(session.sessionId)}
+                              disabled={deletingSessionId === session.sessionId}
+                              aria-label={`حذف سجل الجلسة ${session.deviceLabel}`}
+                              className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {deletingSessionId === session.sessionId ? (
+                                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              )}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         )}
@@ -1422,14 +1655,14 @@ export function AccountPortal({
         {activeTab === 'security' && (
           <section
             aria-labelledby="security-section-heading"
-            className="bg-white dark:bg-[#131F31] border border-slate-200 dark:border-slate-700/80 rounded-2xl p-6 sm:p-8 space-y-6"
+            className="bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl p-5 sm:p-8 space-y-6"
           >
             <div className="flex items-start gap-4">
-              <div className="w-10 h-10 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/70 flex items-center justify-center text-[#174A7E] dark:text-blue-300 shrink-0">
+              <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-800/60 flex items-center justify-center text-[#174A7E] dark:text-blue-400 shrink-0">
                 <ShieldCheck className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="space-y-1">
-                <h2 id="security-section-heading" className="text-base font-semibold text-slate-900 dark:text-white">
+                <h2 id="security-section-heading" className="text-base font-bold text-[#0F172A] dark:text-white">
                   أمان الحساب والمصادقة الموثّقة
                 </h2>
                 <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
@@ -1438,20 +1671,20 @@ export function AccountPortal({
               </div>
             </div>
 
-            <div className="border-t border-slate-200 dark:border-slate-700/80 pt-5 grid grid-cols-1 sm:grid-cols-3 gap-6 text-sm">
+            <div className="border-t border-slate-100 dark:border-slate-800 pt-5 grid grid-cols-1 sm:grid-cols-3 gap-6 text-sm">
               <div className="space-y-1">
                 <p className="text-xs text-slate-500 dark:text-slate-400">مزود الدخول الحالي</p>
-                <p className="font-mono text-sm font-medium text-slate-900 dark:text-slate-100" dir="ltr">
+                <p className="font-mono text-sm font-medium text-[#0F172A] dark:text-slate-100" dir="ltr">
                   {profile.providerId}
                 </p>
               </div>
               <div className="space-y-1">
                 <p className="text-xs text-slate-500 dark:text-slate-400">نوع الحساب</p>
-                <p className="font-medium text-[#174A7E] dark:text-blue-300">{roleLabel}</p>
+                <p className="font-semibold text-[#174A7E] dark:text-blue-400">{roleLabel}</p>
               </div>
               <div className="space-y-1">
                 <p className="text-xs text-slate-500 dark:text-slate-400">حماية رموز الربط</p>
-                <p className="font-medium text-slate-900 dark:text-slate-100">بصمة SHA-256 فقط</p>
+                <p className="font-medium text-[#0F172A] dark:text-slate-100">بصمة SHA-256 فقط</p>
               </div>
             </div>
           </section>

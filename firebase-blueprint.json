@@ -31,6 +31,37 @@
           "description": "Chosen account role (parent or student).",
           "maxLength": 16
         },
+        "plan": {
+          "type": "string",
+          "enum": ["free", "pro", "premium"],
+          "description": "Active subscription tier (server-controlled for paid tiers; defaults to free).",
+          "maxLength": 16
+        },
+        "requestedPlan": {
+          "type": "string",
+          "enum": ["pro", "premium"],
+          "description": "Paid plan selected by the user awaiting payment activation.",
+          "maxLength": 16
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["active", "pending_payment", "inactive"],
+          "description": "Current subscription status; only active paid plans unlock paid features.",
+          "maxLength": 24
+        },
+        "approvedStudentCount": {
+          "type": "integer",
+          "description": "Number of currently approved linked students for a parent account.",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "lastCountLinkId": {
+          "type": "string",
+          "description": "Link document ID associated with the latest atomic student count transition.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "gradeLevel": {
           "type": "string",
           "description": "Student grade level label.",

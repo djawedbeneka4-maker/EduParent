@@ -12,6 +12,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { findGradeOption } from '../utils/curriculumCatalog';
@@ -25,6 +26,10 @@ import {
   type AccountRole,
   type LinkStatus,
 } from '../utils/linkCodes';
+import {
+  canApproveAnotherStudent,
+  getStudentLimitReachedMessage,
+} from '../utils/subscriptionPlans';
 import { createUserNotification } from './communicationService';
 import { timestampToMs, type UserProfile } from './userService';
 
@@ -287,12 +292,107 @@ export async function updateLinkStatus(
   let currentSnap;
   try {
     currentSnap = await getDoc(linkRef);
-    await updateDoc(linkRef, {
-      status: nextStatus,
-      updatedAt: serverTimestamp(),
-    });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, linkPath);
+    handleFirestoreError(err, OperationType.GET, linkPath);
+  }
+
+  if (!currentSnap || !currentSnap.exists()) {
+    throw new Error('طلب الربط غير موجود أو تم حذفه.');
+  }
+
+  const data = currentSnap.data() as Record<string, unknown>;
+  const parentUid = typeof data.parentUid === 'string' ? data.parentUid : '';
+  const currentStatus = typeof data.status === 'string' ? data.status : 'pending';
+
+  if (nextStatus === 'rejected') {
+    try {
+      await updateDoc(linkRef, {
+        status: 'rejected',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, linkPath);
+    }
+  } else if (parentUid && (nextStatus === 'approved' || nextStatus === 'revoked')) {
+    const parentRef = doc(db, 'users', parentUid);
+    const parentSnap = await getDoc(parentRef);
+    const parentData = (parentSnap.exists() ? parentSnap.data() : {}) as Record<string, unknown>;
+    const existingCount =
+      typeof parentData.approvedStudentCount === 'number' &&
+      Number.isInteger(parentData.approvedStudentCount) &&
+      parentData.approvedStudentCount >= 0
+        ? parentData.approvedStudentCount
+        : 0;
+
+    if (nextStatus === 'approved') {
+      if (currentStatus !== 'pending') {
+        throw new Error('لا يمكن قبول هذا الطلب في حالته الحالية.');
+      }
+      const existingLinksSnap = await getDocs(
+        query(
+          collection(db, 'parentStudentLinks'),
+          where('parentUid', '==', parentUid),
+          limit(30),
+        ),
+      );
+      const actualApprovedCount = existingLinksSnap.docs.filter(
+        (d) => d.data().status === 'approved',
+      ).length;
+      const entitlementInput = {
+        plan: typeof parentData.plan === 'string' ? parentData.plan : undefined,
+        requestedPlan:
+          typeof parentData.requestedPlan === 'string' ? parentData.requestedPlan : undefined,
+        subscriptionStatus:
+          typeof parentData.subscriptionStatus === 'string'
+            ? parentData.subscriptionStatus
+            : undefined,
+      };
+      if (
+        !canApproveAnotherStudent(
+          entitlementInput,
+          Math.max(existingCount, actualApprovedCount),
+        )
+      ) {
+        throw new Error(getStudentLimitReachedMessage(entitlementInput));
+      }
+
+      const batch = writeBatch(db);
+      batch.update(linkRef, {
+        status: 'approved',
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(parentRef, {
+        approvedStudentCount: existingCount + 1,
+        lastCountLinkId: linkId,
+        updatedAt: serverTimestamp(),
+      });
+      try {
+        await batch.commit();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : '';
+        if (message.includes('permission-denied') || message.includes('Missing or insufficient')) {
+          throw new Error(getStudentLimitReachedMessage(entitlementInput));
+        }
+        handleFirestoreError(err, OperationType.UPDATE, linkPath);
+      }
+    } else {
+      const nextCount = existingCount > 0 ? existingCount - 1 : 0;
+      const batch = writeBatch(db);
+      batch.update(linkRef, {
+        status: 'revoked',
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(parentRef, {
+        approvedStudentCount: nextCount,
+        lastCountLinkId: linkId,
+        updatedAt: serverTimestamp(),
+      });
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, linkPath);
+      }
+    }
   }
 
   if (currentSnap && currentSnap.exists()) {
@@ -336,6 +436,7 @@ export function subscribeParentStudentLinks(
   uid: string,
   role: AccountRole,
   onLinks: (links: ParentStudentLink[]) => void,
+  onError?: (err: unknown) => void,
 ): () => void {
   const field = role === 'parent' ? 'parentUid' : 'studentUid';
   const q = query(
@@ -354,6 +455,7 @@ export function subscribeParentStudentLinks(
     },
     (err) => {
       console.error('Parent-student links listener error:', err);
+      onError?.(err);
     },
   );
 }
@@ -361,30 +463,43 @@ export function subscribeParentStudentLinks(
 export async function syncStudentGradeLevelToLinks(
   studentUid: string,
   gradeLevel: string,
-): Promise<void> {
+): Promise<boolean> {
   const validGrade = findGradeOption(gradeLevel).gradeLevel;
-  try {
-    const snap = await getDocs(
-      query(
-        collection(db, 'parentStudentLinks'),
-        where('studentUid', '==', studentUid),
-        limit(30),
-      ),
-    );
-    await Promise.all(
-      snap.docs
-        .filter((d) => {
-          const status = d.data().status;
-          return status === 'pending' || status === 'approved';
-        })
-        .map((d) =>
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'parentStudentLinks'),
+          where('studentUid', '==', studentUid),
+          limit(30),
+        ),
+      );
+      const staleDocs = snap.docs.filter((d) => {
+        const data = d.data();
+        const isActive = data.status === 'pending' || data.status === 'approved';
+        return isActive && data.studentGradeLevel !== validGrade;
+      });
+      if (staleDocs.length === 0) {
+        return true;
+      }
+      await Promise.all(
+        staleDocs.map((d) =>
           updateDoc(d.ref, {
             studentGradeLevel: validGrade,
             updatedAt: serverTimestamp(),
           }),
         ),
-    );
-  } catch {
-    // Non-critical grade sync across links
+      );
+      return true;
+    } catch (err) {
+      if (attempt === 1) {
+        console.error('Failed to sync student grade level to links:', err);
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    }
   }
+
+  return false;
 }

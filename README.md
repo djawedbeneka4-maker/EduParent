@@ -34,6 +34,10 @@ EduParent/
 │   ├── utils/                   # المنهاج الجزائري، قواعد المصادقة، وتوليد رموز الربط
 │   ├── firebase.ts              # تهيئة Firebase Authentication وCloud Firestore
 │   └── App.tsx                  # التطبيق الرئيسي
+├── storage/
+│   └── textbooks/               # الكتب المدرسية الرسمية PDF مخزّنة محلياً ومحمية عن الوصول المباشر
+├── api/
+│   └── textbook-pdf.ts          # نقطة خدمة PDF الآمنة بدعم HTTP Range والتخزين المؤقت والتحقق من الصلاحية
 ├── firebase-applet-config.json  # إعدادات مشروع Firebase المرتبط تلقائياً
 ├── firebase-blueprint.json      # مخطط المجموعات والوثائق
 ├── firestore.rules              # قواعد أمان Cloud Firestore المنشورة
@@ -45,21 +49,31 @@ EduParent/
 
 ## التشغيل والبناء محلياً
 
-1. ثبّت الحزم:
+### المتطلبات المسبقة
+- **Node.js 18+** و**npm** (أو **Bun**).
+- إعدادات Firebase الافتراضية مضمّنة في `firebase-applet-config.json`، ويمكن عند الحاجة نسخ `.env.example` إلى `.env.local` لتعيين مشروع Firebase مخصص.
+- ملفات الكتب المدرسية محفوظة في `storage/textbooks/` وتُقدّم حصرياً عبر نقطة الخادم `/api/textbook-pdf` بعد التحقق من الجلسة وصلاحية الحساب.
+
+### خطوات التثبيت والتشغيل
+1. فك ضغط المشروع ثم انتقل إلى مجلده وثبّت الحزم:
    ```bash
    npm install
    ```
-2. شغّل بيئة التطوير على المنفذ `3000`:
+2. شغّل بيئة التطوير المحلية على المنفذ `3000`:
    ```bash
    npm run dev
    ```
-3. للتحقق من الأنواع وبناء نسخة الإنتاج:
+   ثم افتح المتصفح على: `http://localhost:3000`
+3. للتحقق من سلامة الأنواع (TypeScript) وبناء نسخة الإنتاج ومعاينتها:
    ```bash
    npm run lint
    npm run build
+   npm run preview
    ```
-4. للتحقق من قواعد أمان Firestore والاختبارات:
+4. للتحقق من قواعد أمان Firestore وتشغيل جميع الاختبارات البرمجية:
    ```bash
    npx eslint firestore.rules
-   npx tsx --test src/utils/curriculum.test.ts src/utils/authRules.test.ts src/utils/linkCodes.test.ts
+   npx tsx --test src/utils/*.test.ts src/data/*.test.ts api/*.test.ts
    ```
+
+

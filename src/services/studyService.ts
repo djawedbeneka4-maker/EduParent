@@ -31,6 +31,10 @@ import {
 } from '../utils/curriculum';
 import { findGradeOption, getDefaultSubjectsForGrade } from '../utils/curriculumCatalog';
 import { handleFirestoreError, OperationType } from '../utils/firestoreError';
+import {
+  isValidFirestoreTimestamp,
+  sanitizeLessonProgressTextFields,
+} from '../utils/lessonSync';
 import { createUserNotification } from './communicationService';
 import { timestampToMs } from './userService';
 
@@ -345,13 +349,19 @@ export async function setStudentLessonStatus(params: {
     existingData = null;
   }
 
-  const lessonTitle = `${lesson.numberLabel}: ${lesson.title}`.slice(0, 140);
+  const textFields = sanitizeLessonProgressTextFields({
+    subjectTitle: subject.title,
+    unitTitle: lesson.unitTitle,
+    lessonNumberLabel: lesson.numberLabel,
+    lessonTitle: lesson.title,
+  });
+  const lessonTitle = textFields.lessonTitle;
   const payload: Record<string, unknown> = {
     progressId,
     studentUid,
     subjectId: subject.subjectId,
-    subjectTitle: subject.title.slice(0, 80),
-    unitTitle: (lesson.unitTitle ?? '').slice(0, 140),
+    subjectTitle: textFields.subjectTitle,
+    unitTitle: textFields.unitTitle,
     lessonId: lesson.lessonId,
     lessonTitle,
     reviewed: status === 'understood',
@@ -364,7 +374,7 @@ export async function setStudentLessonStatus(params: {
 
   if (status === 'needs_help') {
     payload.issueReportedAt = serverTimestamp();
-  } else if (existingData?.issueReportedAt) {
+  } else if (existingData && isValidFirestoreTimestamp(existingData.issueReportedAt)) {
     payload.issueReportedAt = existingData.issueReportedAt;
   }
 

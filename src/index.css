@@ -14,15 +14,26 @@
 
   html {
     font-family: var(--font-sans);
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
   }
 
   body {
-    @apply bg-[#F0F5FA] text-[#101D30] dark:bg-[#0B1320] dark:text-slate-100 antialiased transition-colors duration-200;
+    @apply bg-[#F8FAFC] text-[#0F172A] dark:bg-[#090F1A] dark:text-slate-100 antialiased transition-colors duration-200;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
   }
 
   code,
   pre,
   .font-mono {
     font-family: var(--font-mono);
+  }
+}
+
+@layer utilities {
+  .pb-safe {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
   }
 }

@@ -5,6 +5,23 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {handleTextbookPdfRequest} from './api/textbook-pdf';
 
+function isBlockedInternalPath(rawUrl: string | undefined): boolean {
+  const rawPath = (rawUrl || '').split('?')[0];
+  let decoded = rawPath;
+  try {
+    decoded = decodeURIComponent(rawPath);
+  } catch {
+    return true;
+  }
+  const normalized = path.posix.normalize(decoded.replace(/\\+/g, '/'));
+  return (
+    normalized === '/storage' ||
+    normalized.startsWith('/storage/') ||
+    normalized === '/api' ||
+    normalized.endsWith('/api/textbook-pdf.ts')
+  );
+}
+
 export default defineConfig(() => {
   const rootDir = import.meta.dirname;
   return {
@@ -35,17 +52,24 @@ export default defineConfig(() => {
         configureServer(server) {
           server.middlewares.use((req, res, next) => {
             const urlPath = (req.url || '').split('?')[0];
+            if (isBlockedInternalPath(req.url)) {
+              res.statusCode = 403;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.setHeader('Cache-Control', 'no-store');
+              res.end(JSON.stringify({ error: 'FORBIDDEN_DIRECT_STORAGE_ACCESS' }));
+              return;
+            }
             if (urlPath === '/api/textbook-pdf') {
               void handleTextbookPdfRequest(req, res);
               return;
             }
-            if (urlPath !== '/EduParent-vercel.zip') {
+            if (urlPath !== '/EduParent-latest.zip' && urlPath !== '/EduParent-vercel.zip') {
               next();
               return;
             }
             const zipPath = path.resolve(
               rootDir,
-              '.aistudio/artifacts/brain/c9d7a73b-c588-4c0e-9451-1ffdf335d5a3/EduParent-vercel.zip',
+              '.aistudio/artifacts/brain/42a04fb6-b07e-4a69-a928-77fa480ddf45/EduParent-latest.zip',
             );
             if (!fs.existsSync(zipPath)) {
               next();
@@ -55,7 +79,7 @@ export default defineConfig(() => {
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/zip');
             res.setHeader('Content-Length', String(stat.size));
-            res.setHeader('Content-Disposition', 'attachment; filename="EduParent-vercel.zip"');
+            res.setHeader('Content-Disposition', 'attachment; filename="EduParent-latest.zip"');
             res.setHeader('Cache-Control', 'no-store');
             fs.createReadStream(zipPath).pipe(res);
           });
@@ -63,17 +87,24 @@ export default defineConfig(() => {
         configurePreviewServer(server) {
           server.middlewares.use((req, res, next) => {
             const urlPath = (req.url || '').split('?')[0];
+            if (isBlockedInternalPath(req.url)) {
+              res.statusCode = 403;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.setHeader('Cache-Control', 'no-store');
+              res.end(JSON.stringify({ error: 'FORBIDDEN_DIRECT_STORAGE_ACCESS' }));
+              return;
+            }
             if (urlPath === '/api/textbook-pdf') {
               void handleTextbookPdfRequest(req, res);
               return;
             }
-            if (urlPath !== '/EduParent-vercel.zip') {
+            if (urlPath !== '/EduParent-latest.zip' && urlPath !== '/EduParent-vercel.zip') {
               next();
               return;
             }
             const zipPath = path.resolve(
               rootDir,
-              '.aistudio/artifacts/brain/c9d7a73b-c588-4c0e-9451-1ffdf335d5a3/EduParent-vercel.zip',
+              '.aistudio/artifacts/brain/42a04fb6-b07e-4a69-a928-77fa480ddf45/EduParent-latest.zip',
             );
             if (!fs.existsSync(zipPath)) {
               next();
@@ -83,7 +114,7 @@ export default defineConfig(() => {
             res.statusCode = 200;
             res.setHeader('Content-Type', 'application/zip');
             res.setHeader('Content-Length', String(stat.size));
-            res.setHeader('Content-Disposition', 'attachment; filename="EduParent-vercel.zip"');
+            res.setHeader('Content-Disposition', 'attachment; filename="EduParent-latest.zip"');
             res.setHeader('Cache-Control', 'no-store');
             fs.createReadStream(zipPath).pipe(res);
           });
@@ -107,6 +138,9 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      fs: {
+        deny: ['.env', '.env.*', '**/storage/**'],
+      },
     },
   };
 });
