@@ -48,7 +48,7 @@ export default defineConfig(() => {
         },
       },
       {
-        name: 'serve-eduparent-api-and-export-zip',
+        name: 'serve-eduparent-api',
         configureServer(server) {
           server.middlewares.use((req, res, next) => {
             const urlPath = (req.url || '').split('?')[0];
@@ -63,25 +63,7 @@ export default defineConfig(() => {
               void handleTextbookPdfRequest(req, res);
               return;
             }
-            if (urlPath !== '/EduParent-latest.zip' && urlPath !== '/EduParent-vercel.zip') {
-              next();
-              return;
-            }
-            const zipPath = path.resolve(
-              rootDir,
-              '.aistudio/artifacts/brain/42a04fb6-b07e-4a69-a928-77fa480ddf45/EduParent-latest.zip',
-            );
-            if (!fs.existsSync(zipPath)) {
-              next();
-              return;
-            }
-            const stat = fs.statSync(zipPath);
-            res.statusCode = 200;
-            res.setHeader('Content-Type', 'application/zip');
-            res.setHeader('Content-Length', String(stat.size));
-            res.setHeader('Content-Disposition', 'attachment; filename="EduParent-latest.zip"');
-            res.setHeader('Cache-Control', 'no-store');
-            fs.createReadStream(zipPath).pipe(res);
+            next();
           });
         },
         configurePreviewServer(server) {
@@ -98,25 +80,7 @@ export default defineConfig(() => {
               void handleTextbookPdfRequest(req, res);
               return;
             }
-            if (urlPath !== '/EduParent-latest.zip' && urlPath !== '/EduParent-vercel.zip') {
-              next();
-              return;
-            }
-            const zipPath = path.resolve(
-              rootDir,
-              '.aistudio/artifacts/brain/42a04fb6-b07e-4a69-a928-77fa480ddf45/EduParent-latest.zip',
-            );
-            if (!fs.existsSync(zipPath)) {
-              next();
-              return;
-            }
-            const stat = fs.statSync(zipPath);
-            res.statusCode = 200;
-            res.setHeader('Content-Type', 'application/zip');
-            res.setHeader('Content-Length', String(stat.size));
-            res.setHeader('Content-Disposition', 'attachment; filename="EduParent-latest.zip"');
-            res.setHeader('Cache-Control', 'no-store');
-            fs.createReadStream(zipPath).pipe(res);
+            next();
           });
         },
       },

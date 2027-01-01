@@ -49,6 +49,7 @@ export interface ParentStudentLink {
   studentGradeLevel?: string;
   codeHashUsed: string;
   status: LinkStatus;
+  approvedCountDecremented?: boolean;
   createdAtMs: number;
   updatedAtMs: number;
 }
@@ -74,6 +75,9 @@ function mapDocToLink(data: Record<string, unknown>, id: string): ParentStudentL
     ...(studentGradeLevel ? { studentGradeLevel } : {}),
     codeHashUsed: typeof data.codeHashUsed === 'string' ? data.codeHashUsed : '',
     status,
+    ...(typeof data.approvedCountDecremented === 'boolean'
+      ? { approvedCountDecremented: data.approvedCountDecremented }
+      : {}),
     createdAtMs: timestampToMs(data.createdAt, Date.now()),
     updatedAtMs: timestampToMs(data.updatedAt, Date.now()),
   };
@@ -371,15 +375,21 @@ export async function updateLinkStatus(
       } catch (err) {
         const message = err instanceof Error ? err.message : '';
         if (message.includes('permission-denied') || message.includes('Missing or insufficient')) {
-          throw new Error(getStudentLimitReachedMessage(entitlementInput));
+          throw new Error(
+            'تعذّر قبول طلب الربط بسبب صلاحيات الحساب أو بلوغ الحد الأقصى للتلاميذ في خطتك الحالية.',
+          );
         }
         handleFirestoreError(err, OperationType.UPDATE, linkPath);
       }
     } else {
+      if (currentStatus !== 'approved') {
+        throw new Error('لا يمكن إلغاء ربط غير مفعّل.');
+      }
       const nextCount = existingCount > 0 ? existingCount - 1 : 0;
       const batch = writeBatch(db);
       batch.update(linkRef, {
         status: 'revoked',
+        approvedCountDecremented: true,
         updatedAt: serverTimestamp(),
       });
       batch.update(parentRef, {
@@ -458,6 +468,71 @@ export function subscribeParentStudentLinks(
       onError?.(err);
     },
   );
+}
+
+export async function studentRevokeApprovedLink(link: ParentStudentLink): Promise<void> {
+  if (link.status !== 'approved') {
+    throw new Error('لا يمكن فك الربط إلا عن ارتباط مفعّل حالياً.');
+  }
+  const linkPath = `parentStudentLinks/${link.linkId}`;
+  try {
+    await updateDoc(doc(db, 'parentStudentLinks', link.linkId), {
+      status: 'revoked',
+      approvedCountDecremented: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, linkPath);
+  }
+
+  void createUserNotification({
+    targetUserId: link.parentUid,
+    actorUid: link.studentUid,
+    type: 'link_revoked',
+    title: 'قام التلميذ بفك الربط العائلي',
+    body: `أنهى ${link.studentName} الارتباط الحالي مع حسابك.`,
+    relatedId: link.linkId,
+  }).catch(() => {});
+}
+
+export async function reconcileStudentRevokedLinkCounts(
+  parentUid: string,
+  links: ParentStudentLink[],
+): Promise<void> {
+  const pendingDecrement = links.filter(
+    (l) => l.parentUid === parentUid && l.status === 'revoked' && l.approvedCountDecremented === false,
+  );
+  if (pendingDecrement.length === 0) return;
+
+  const parentRef = doc(db, 'users', parentUid);
+  for (const link of pendingDecrement) {
+    try {
+      const parentSnap = await getDoc(parentRef);
+      if (!parentSnap.exists()) break;
+      const parentData = parentSnap.data() as Record<string, unknown>;
+      const existingCount =
+        typeof parentData.approvedStudentCount === 'number' &&
+        Number.isInteger(parentData.approvedStudentCount) &&
+        parentData.approvedStudentCount >= 0
+          ? parentData.approvedStudentCount
+          : 0;
+      const nextCount = existingCount > 0 ? existingCount - 1 : 0;
+
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'parentStudentLinks', link.linkId), {
+        approvedCountDecremented: true,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(parentRef, {
+        approvedStudentCount: nextCount,
+        lastCountLinkId: link.linkId,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } catch {
+      // Best-effort reconciliation; next sync retries cleanly.
+    }
+  }
 }
 
 export async function syncStudentGradeLevelToLinks(

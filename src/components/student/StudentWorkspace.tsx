@@ -3,7 +3,6 @@ import type { ThemeMode } from '../../hooks/useTheme';
 import type { NotificationRecord } from '../../services/communicationService';
 import type { GeneratedLinkCodeResult, ParentStudentLink } from '../../services/linkService';
 import {
-  ensureInitialStudentProgressSeeded,
   fetchStudentLessonProgress,
   loadOrSeedSubjects,
   setStudentLessonStatus,
@@ -27,7 +26,6 @@ import {
 } from '../../utils/lessonSync';
 import { AccountPortal } from '../AccountPortal';
 import { trackClarityPage } from '../../utils/clarity';
-import { ChatPanel } from '../shared/ChatPanel';
 import { HelpRequestsPanel } from '../shared/HelpRequestsPanel';
 import { WorkspaceNav, type WorkspaceTab } from '../shared/WorkspaceNav';
 import { StudentDashboard } from './StudentDashboard';
@@ -55,6 +53,10 @@ interface StudentWorkspaceProps {
   onUpdateGradeLevel: (gradeLevel: string) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
   onRefreshSessions: () => Promise<void>;
+  onStudentUnlink?: (link: ParentStudentLink) => Promise<void>;
+  onResendVerification?: () => Promise<void>;
+  onChangePassword?: (currentPassword: string, newPassword: string) => Promise<void>;
+  onDeleteAccount?: (currentPassword?: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onOpenPricing?: () => void;
   onOpenLanding?: () => void;
@@ -105,7 +107,6 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
     void (async () => {
       try {
         const loadedSubjects = await loadOrSeedSubjects(profile.uid, activeGradeLevel);
-        await ensureInitialStudentProgressSeeded(profile.uid, activeGradeLevel);
         if (active && loadedSubjects.length > 0) {
           setSubjects(loadedSubjects);
         }
@@ -199,11 +200,13 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
     lesson: LessonItem,
     nextStatus: LessonComprehensionStatus,
     issueDetails?: LessonIssueDetailsInput,
+    options?: { preserveNotes?: boolean },
   ) => {
     if (!activeSubject) return;
     const pid = buildProgressId(activeSubject.subjectId, lesson.lessonId);
     const previousRecord = progressById[pid];
     const nowMs = Date.now();
+    const keepNotes = Boolean(options?.preserveNotes && nextStatus !== 'needs_help');
     const sanitized = sanitizeLessonIssueDetails(
       nextStatus === 'needs_help' ? issueDetails : undefined,
     );
@@ -222,13 +225,19 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
         status: nextStatus,
         ...(nextStatus === 'needs_help' && sanitized.exerciseTitle
           ? { exerciseTitle: sanitized.exerciseTitle }
-          : {}),
+          : keepNotes && previousRecord?.exerciseTitle
+            ? { exerciseTitle: previousRecord.exerciseTitle }
+            : {}),
         ...(nextStatus === 'needs_help' && sanitized.exerciseNumber
           ? { exerciseNumber: sanitized.exerciseNumber }
-          : {}),
+          : keepNotes && previousRecord?.exerciseNumber
+            ? { exerciseNumber: previousRecord.exerciseNumber }
+            : {}),
         ...(nextStatus === 'needs_help' && sanitized.studentNote
           ? { studentNote: sanitized.studentNote }
-          : {}),
+          : keepNotes && previousRecord?.studentNote
+            ? { studentNote: previousRecord.studentNote }
+            : {}),
         ...(nextStatus === 'needs_help'
           ? { issueReportedAtMs: nowMs }
           : previousRecord?.issueReportedAtMs
@@ -244,7 +253,9 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
         subject: activeSubject,
         lesson,
         status: nextStatus,
+        gradeLevel: activeGradeLevel,
         issueDetails: nextStatus === 'needs_help' ? issueDetails : undefined,
+        preserveNotes: keepNotes,
       });
     } catch (error) {
       setProgressById((prev) => {
@@ -328,17 +339,6 @@ export function StudentWorkspace(props: StudentWorkspaceProps) {
             setFocusedHelpRequestId(reqId ?? null);
             setActiveTab('help');
           }}
-          embeddedInWorkspace={true}
-        />
-      )}
-
-      {activeTab === 'chats' && (
-        <ChatPanel
-          profile={profile}
-          links={links}
-          theme={theme}
-          onToggleTheme={onToggleTheme}
-          onOpenAccountTab={() => setActiveTab('account')}
           embeddedInWorkspace={true}
         />
       )}

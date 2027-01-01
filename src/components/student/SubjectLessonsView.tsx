@@ -53,6 +53,7 @@ interface SubjectLessonsViewProps {
     lesson: LessonItem,
     nextStatus: LessonComprehensionStatus,
     issueDetails?: LessonIssueDetailsInput,
+    options?: { preserveNotes?: boolean },
   ) => Promise<void>;
   syncError?: string | null;
   onRetrySync?: () => void;
@@ -93,6 +94,11 @@ export function SubjectLessonsView({
   const [issueStudentNote, setIssueStudentNote] = useState('');
   const [issueSubmitting, setIssueSubmitting] = useState(false);
   const [detailIssueScope, setDetailIssueScope] = useState<'lesson' | 'exercise' | null>(null);
+  const [confirmClearModal, setConfirmClearModal] = useState<{
+    lesson: LessonItem;
+    nextStatus: LessonComprehensionStatus;
+    closeDetailAfter: boolean;
+  } | null>(null);
 
   useEffect(() => {
     setSelectedUnitTitle(null);
@@ -122,20 +128,52 @@ export function SubjectLessonsView({
     onBack();
   };
 
+  const hasSavedIssueNote = (lesson: LessonItem): boolean => {
+    const pid = buildProgressId(subject.subjectId, lesson.lessonId);
+    const existing = progressById[pid];
+    return Boolean(
+      existing &&
+        (existing.studentNote?.trim() ||
+          existing.exerciseTitle?.trim() ||
+          existing.exerciseNumber?.trim()),
+    );
+  };
+
   const handleStatusChange = async (
     lesson: LessonItem,
     nextStatus: LessonComprehensionStatus,
     issueDetails?: LessonIssueDetailsInput,
+    options?: { preserveNotes?: boolean; skipConfirm?: boolean; closeDetailAfter?: boolean },
   ) => {
     if (readOnly || pendingLessonId === lesson.lessonId) return;
-    setStatusError(null);
+    if (
+      !options?.skipConfirm &&
+      nextStatus !== 'needs_help' &&
+      resolveLessonStatus(progressById[buildProgressId(subject.subjectId, lesson.lessonId)]) ===
+        'needs_help' &&
+      hasSavedIssueNote(lesson)
+    ) {
+      setConfirmClearModal({
+        lesson,
+        nextStatus,
+        closeDetailAfter: Boolean(options?.closeDetailAfter),
+      });
+      return;
+    }
 
+    setStatusError(null);
     setPendingLessonId(lesson.lessonId);
     try {
       if (onSelectLessonStatus) {
-        await onSelectLessonStatus(lesson, nextStatus, issueDetails);
+        await onSelectLessonStatus(lesson, nextStatus, issueDetails, {
+          preserveNotes: options?.preserveNotes,
+        });
       } else {
         await onToggleLesson(lesson, nextStatus === 'understood');
+      }
+      if (options?.closeDetailAfter) {
+        setSelectedLesson(null);
+        setDetailIssueScope(null);
       }
     } catch (error) {
       setStatusError(formatLessonSyncErrorArabic(error, 'student'));
@@ -797,7 +835,10 @@ export function SubjectLessonsView({
 
                           {status === 'needs_help' && (
                             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200/80 dark:border-rose-900/60 px-3.5 py-2.5 text-xs">
-                              <span className="text-rose-800 dark:text-rose-200 truncate">
+                              <span
+                                data-clarity-mask="true"
+                                className="text-rose-800 dark:text-rose-200 truncate"
+                              >
                                 {progressRecord?.exerciseTitle
                                   ? `تمرين: ${progressRecord.exerciseTitle}${progressRecord.exerciseNumber ? ` (${progressRecord.exerciseNumber})` : ''}`
                                   : progressRecord?.studentNote
@@ -1058,15 +1099,9 @@ export function SubjectLessonsView({
                           type="button"
                           disabled={pendingLessonId === selectedLesson.lessonId || issueSubmitting}
                           onClick={() => {
-                            void (async () => {
-                              try {
-                                await handleStatusChange(selectedLesson, 'understood');
-                                setSelectedLesson(null);
-                                setDetailIssueScope(null);
-                              } catch {
-                                // Keep modal open so the student sees the error
-                              }
-                            })();
+                            void handleStatusChange(selectedLesson, 'understood', undefined, {
+                              closeDetailAfter: true,
+                            }).catch(() => {});
                           }}
                           className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
                             status === 'understood'
@@ -1083,15 +1118,9 @@ export function SubjectLessonsView({
                           type="button"
                           disabled={pendingLessonId === selectedLesson.lessonId || issueSubmitting}
                           onClick={() => {
-                            void (async () => {
-                              try {
-                                await handleStatusChange(selectedLesson, 'unset');
-                                setSelectedLesson(null);
-                                setDetailIssueScope(null);
-                              } catch {
-                                // Keep modal open so the student sees the error
-                              }
-                            })();
+                            void handleStatusChange(selectedLesson, 'unset', undefined, {
+                              closeDetailAfter: true,
+                            }).catch(() => {});
                           }}
                           className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
                             status === 'unset'
@@ -1270,6 +1299,66 @@ export function SubjectLessonsView({
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {confirmClearModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-note-title"
+          className="fixed inset-0 z-[60] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-xl">
+            <h3 id="confirm-note-title" className="text-base font-bold text-[#0F172A] dark:text-white">
+              تغيير حالة الدرس
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              لديك ملاحظة أو تفاصيل تمرين محفوظة لهذا الدرس. يمكنك تغيير الحالة إلى{' '}
+              <span className="font-bold">
+                {confirmClearModal.nextStatus === 'understood' ? '«فهمت الدرس»' : '«غير محدد»'}
+              </span>{' '}
+              مع الاحتفاظ بملاحظتك للرجوع إليها لاحقاً.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = confirmClearModal;
+                  setConfirmClearModal(null);
+                  void handleStatusChange(target.lesson, target.nextStatus, undefined, {
+                    preserveNotes: true,
+                    skipConfirm: true,
+                    closeDetailAfter: target.closeDetailAfter,
+                  }).catch(() => {});
+                }}
+                className="flex-1 min-h-[42px] px-4 py-2 rounded-xl bg-[#174A7E] hover:bg-[#103861] text-white text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                حفظ الحالة مع إبقاء الملاحظة
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = confirmClearModal;
+                  setConfirmClearModal(null);
+                  void handleStatusChange(target.lesson, target.nextStatus, undefined, {
+                    preserveNotes: false,
+                    skipConfirm: true,
+                    closeDetailAfter: target.closeDetailAfter,
+                  }).catch(() => {});
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs sm:text-sm font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+              >
+                مسح الملاحظة
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClearModal(null)}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

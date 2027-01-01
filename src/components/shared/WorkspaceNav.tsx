@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bell, HelpCircle, Home, MessageSquare, User } from 'lucide-react';
+import { Bell, HelpCircle, Home, User } from 'lucide-react';
 import type { ThemeMode } from '../../hooks/useTheme';
 import type { NotificationRecord } from '../../services/communicationService';
 import type { ParentStudentLink } from '../../services/linkService';
@@ -12,7 +12,7 @@ import {
 import { ThemeToggleButton } from '../ThemeToggleButton';
 import { EduParentLogo } from '../student/EduIcons';
 
-export type WorkspaceTab = 'home' | 'chats' | 'help' | 'account';
+export type WorkspaceTab = 'home' | 'help' | 'account';
 
 interface WorkspaceNavProps {
   profile: UserProfile;
@@ -77,7 +77,6 @@ export function WorkspaceNav({
     badge?: number;
   }> = [
     { id: 'home', label: 'الرئيسية', icon: Home },
-    { id: 'chats', label: 'المحادثات', icon: MessageSquare },
     { id: 'help', label: 'المساعدة', icon: HelpCircle },
     {
       id: 'account',
@@ -223,9 +222,7 @@ export function WorkspaceNav({
                                   onMarkNotificationRead?.(item.id);
                                   if (isHelpDeepLink) {
                                     setNotificationsOpen(false);
-                                    onOpenHelpRequest?.(
-                                      item.type === 'lesson_needs_help' ? null : item.relatedId,
-                                    );
+                                    onOpenHelpRequest?.(item.relatedId ?? null);
                                   }
                                 }}
                                 className={`w-full text-right p-3 rounded-xl transition-colors cursor-pointer space-y-1 ${
@@ -328,7 +325,7 @@ export function WorkspaceNav({
         }
         className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 pb-safe"
       >
-        <div className="grid grid-cols-4 h-[58px] items-center px-1">
+        <div className="grid grid-cols-3 h-[58px] items-center px-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

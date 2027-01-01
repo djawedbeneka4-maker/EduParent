@@ -26,7 +26,6 @@ import {
 import { canAccessPdf } from '../../utils/subscriptionPlans';
 import { trackClarityPage } from '../../utils/clarity';
 import { AccountPortal } from '../AccountPortal';
-import { ChatPanel } from '../shared/ChatPanel';
 import { HelpRequestsPanel } from '../shared/HelpRequestsPanel';
 import { WorkspaceNav, type WorkspaceTab } from '../shared/WorkspaceNav';
 import { StudentDashboard } from '../student/StudentDashboard';
@@ -54,6 +53,10 @@ interface ParentWorkspaceProps {
   onSavePreferences: (input: { nickname: string; bio: string }) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
   onRefreshSessions: () => Promise<void>;
+  onStudentUnlink?: (link: ParentStudentLink) => Promise<void>;
+  onResendVerification?: () => Promise<void>;
+  onChangePassword?: (currentPassword: string, newPassword: string) => Promise<void>;
+  onDeleteAccount?: (currentPassword?: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onOpenPricing?: () => void;
   onOpenLanding?: () => void;
@@ -330,17 +333,6 @@ export function ParentWorkspace(props: ParentWorkspaceProps) {
             setFocusedHelpRequestId(reqId ?? null);
             setActiveTab('help');
           }}
-          embeddedInWorkspace={true}
-        />
-      )}
-
-      {activeTab === 'chats' && (
-        <ChatPanel
-          profile={profile}
-          links={links}
-          theme={theme}
-          onToggleTheme={onToggleTheme}
-          onOpenAccountTab={() => setActiveTab('account')}
           embeddedInWorkspace={true}
         />
       )}

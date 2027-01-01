@@ -5,18 +5,14 @@ import {
   getDocs,
   limit,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
   ALGERIA_2AM_GRADE_LEVEL,
-  DEFAULT_CURRICULUM_SUBJECTS,
-  INITIAL_MATH_COMPLETED_IDS,
   VALID_SUBJECT_ICON_KEYS,
   buildProgressId,
   resolveLessonStatus,
@@ -35,8 +31,11 @@ import {
   isValidFirestoreTimestamp,
   sanitizeLessonProgressTextFields,
 } from '../utils/lessonSync';
-import { createUserNotification } from './communicationService';
+import { createUserNotification, upsertLessonHelpRequest } from './communicationService';
 import { timestampToMs } from './userService';
+
+const subjectsCacheByGrade = new Map<string, { items: SubjectItem[]; fetchedAtMs: number }>();
+const SUBJECTS_CACHE_TTL_MS = 10 * 60 * 1000;
 
 const VALID_ICON_SET = new Set<string>(VALID_SUBJECT_ICON_KEYS);
 const VALID_VERIFICATION_SET = new Set<string>(['verified', 'partial', 'unverified']);
@@ -153,130 +152,50 @@ function mapProgressDoc(data: Record<string, unknown>, id: string): LessonProgre
 }
 
 export async function loadOrSeedSubjects(
-  currentUid: string,
+  _currentUid: string,
   gradeLevel?: string,
 ): Promise<SubjectItem[]> {
   const targetGrade = findGradeOption(gradeLevel).gradeLevel;
   const expectedDefaults = getDefaultSubjectsForGrade(targetGrade);
 
-  const q = query(
-    collection(db, 'subjects'),
-    where('order', '>=', 1),
-    orderBy('order', 'asc'),
-    limit(150),
-  );
+  const cached = subjectsCacheByGrade.get(targetGrade);
+  if (cached && Date.now() - cached.fetchedAtMs < SUBJECTS_CACHE_TTL_MS) {
+    return cached.items;
+  }
 
-  let allSubjects: SubjectItem[] = [];
+  let gradeSubjects: SubjectItem[] = [];
   try {
+    const q = query(
+      collection(db, 'subjects'),
+      where('gradeLevel', '==', targetGrade),
+      limit(30),
+    );
     const snap = await getDocs(q);
-    allSubjects = snap.docs.map((d) => mapSubjectDoc(d.data() as Record<string, unknown>, d.id));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'subjects');
+    gradeSubjects = snap.docs
+      .map((d) => mapSubjectDoc(d.data() as Record<string, unknown>, d.id))
+      .sort((a, b) => a.order - b.order);
+  } catch {
+    // Rules or offline mode may block global subject queries; fall back cleanly to built-in catalog.
+    gradeSubjects = [];
   }
 
-  let gradeSubjects = allSubjects.filter(
-    (s) => (s.gradeLevel || ALGERIA_2AM_GRADE_LEVEL) === targetGrade,
-  );
+  const resolved = gradeSubjects.length >= expectedDefaults.length
+    ? gradeSubjects
+    : expectedDefaults;
 
-  const existingIds = new Set(allSubjects.map((s) => s.subjectId));
-  const missingDefaults = expectedDefaults.filter((s) => !existingIds.has(s.subjectId));
-
-  if (missingDefaults.length > 0 && currentUid) {
-    const batch = writeBatch(db);
-    for (const s of missingDefaults) {
-      const ref = doc(db, 'subjects', s.subjectId);
-      batch.set(ref, {
-        subjectId: s.subjectId,
-        title: s.title.slice(0, 80),
-        iconKey: s.iconKey,
-        gradeLevel: targetGrade,
-        order: s.order,
-        lessonCount: s.lessonCount,
-        lessons: s.lessons.map((l) => ({
-          lessonId: l.lessonId,
-          order: l.order,
-          numberLabel: l.numberLabel,
-          title: l.title,
-          ...(l.unitTitle ? { unitTitle: l.unitTitle } : {}),
-        })),
-        ...(s.sourceName ? { sourceName: s.sourceName.slice(0, 160) } : {}),
-        ...(s.sourceUrl ? { sourceUrl: s.sourceUrl.slice(0, 300) } : {}),
-        ...(s.sourceYear ? { sourceYear: s.sourceYear.slice(0, 80) } : {}),
-        ...(s.verificationStatus ? { verificationStatus: s.verificationStatus } : {}),
-        ...(typeof s.curriculumVersion === 'number'
-          ? { curriculumVersion: s.curriculumVersion }
-          : {}),
-        createdBy: currentUid,
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    try {
-      await batch.commit();
-      gradeSubjects = expectedDefaults;
-    } catch {
-      // Another user may have seeded concurrently; keep local defaults cleanly
-    }
-  }
-
-  if (gradeSubjects.length === 0) {
-    return expectedDefaults;
-  }
-
-  return gradeSubjects.sort((a, b) => a.order - b.order);
+  subjectsCacheByGrade.set(targetGrade, { items: resolved, fetchedAtMs: Date.now() });
+  return resolved;
 }
 
+/**
+ * Deprecated no-op kept temporarily for backward compatibility with callers.
+ * New accounts start with clean, honest empty progress (no auto-seeded fake lessons).
+ */
 export async function ensureInitialStudentProgressSeeded(
-  studentUid: string,
-  gradeLevel?: string,
+  _studentUid: string,
+  _gradeLevel?: string,
 ): Promise<void> {
-  const activeGrade = findGradeOption(gradeLevel).gradeLevel;
-  if (activeGrade !== ALGERIA_2AM_GRADE_LEVEL) {
-    return;
-  }
-
-  const metaRef = doc(db, 'users', studentUid, 'meta', 'curriculumSeedV1');
-  try {
-    const metaSnap = await getDoc(metaRef);
-    if (metaSnap.exists()) {
-      return;
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users/${studentUid}/meta/curriculumSeedV1`);
-  }
-
-  const mathSubject = DEFAULT_CURRICULUM_SUBJECTS[0];
-  const batch = writeBatch(db);
-
-  for (const lessonId of INITIAL_MATH_COMPLETED_IDS) {
-    const lesson = mathSubject.lessons.find((l) => l.lessonId === lessonId);
-    if (!lesson) continue;
-    const progressId = buildProgressId(mathSubject.subjectId, lesson.lessonId);
-    const ref = doc(db, 'users', studentUid, 'lessonProgress', progressId);
-    batch.set(ref, {
-      progressId,
-      studentUid,
-      subjectId: mathSubject.subjectId,
-      subjectTitle: mathSubject.title,
-      unitTitle: lesson.unitTitle ?? '',
-      lessonId: lesson.lessonId,
-      lessonTitle: `${lesson.numberLabel}: ${lesson.title}`.slice(0, 140),
-      reviewed: true,
-      status: 'understood',
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  batch.set(metaRef, {
-    seeded: true,
-    createdAt: serverTimestamp(),
-  });
-
-  try {
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${studentUid}/lessonProgress`);
-  }
+  return;
 }
 
 export async function fetchStudentLessonProgress(
@@ -331,9 +250,11 @@ export async function setStudentLessonStatus(params: {
   subject: SubjectItem;
   lesson: LessonItem;
   status: LessonComprehensionStatus;
+  gradeLevel?: string;
   issueDetails?: LessonIssueDetailsInput;
+  preserveNotes?: boolean;
 }): Promise<void> {
-  const { studentUid, subject, lesson, status, issueDetails } = params;
+  const { studentUid, subject, lesson, status, gradeLevel, issueDetails, preserveNotes } = params;
   const progressId = buildProgressId(subject.subjectId, lesson.lessonId);
   const progressPath = `users/${studentUid}/lessonProgress/${progressId}`;
   const docRef = doc(db, 'users', studentUid, 'lessonProgress', progressId);
@@ -348,6 +269,32 @@ export async function setStudentLessonStatus(params: {
   } catch {
     existingData = null;
   }
+
+  const previousStatus = existingData
+    ? resolveLessonStatus({
+        reviewed: existingData.reviewed === true,
+        status:
+          existingData.status === 'understood' ||
+          existingData.status === 'needs_help' ||
+          existingData.status === 'unset'
+            ? existingData.status
+            : undefined,
+      })
+    : 'unset';
+
+  const keepExistingNotes = Boolean(preserveNotes && status !== 'needs_help' && existingData);
+  const preservedExerciseTitle =
+    keepExistingNotes && typeof existingData?.exerciseTitle === 'string'
+      ? existingData.exerciseTitle
+      : '';
+  const preservedExerciseNumber =
+    keepExistingNotes && typeof existingData?.exerciseNumber === 'string'
+      ? existingData.exerciseNumber
+      : '';
+  const preservedStudentNote =
+    keepExistingNotes && typeof existingData?.studentNote === 'string'
+      ? existingData.studentNote
+      : '';
 
   const textFields = sanitizeLessonProgressTextFields({
     subjectTitle: subject.title,
@@ -366,9 +313,9 @@ export async function setStudentLessonStatus(params: {
     lessonTitle,
     reviewed: status === 'understood',
     status,
-    exerciseTitle: status === 'needs_help' ? sanitized.exerciseTitle : '',
-    exerciseNumber: status === 'needs_help' ? sanitized.exerciseNumber : '',
-    studentNote: status === 'needs_help' ? sanitized.studentNote : '',
+    exerciseTitle: status === 'needs_help' ? sanitized.exerciseTitle : preservedExerciseTitle,
+    exerciseNumber: status === 'needs_help' ? sanitized.exerciseNumber : preservedExerciseNumber,
+    studentNote: status === 'needs_help' ? sanitized.studentNote : preservedStudentNote,
     updatedAt: serverTimestamp(),
   };
 
@@ -385,6 +332,10 @@ export async function setStudentLessonStatus(params: {
   }
 
   if (status === 'needs_help') {
+    const gradeMeta = findGradeOption(gradeLevel ?? subject.gradeLevel);
+    const issueScope: 'lesson' | 'exercise' =
+      sanitized.exerciseTitle || sanitized.exerciseNumber ? 'exercise' : 'lesson';
+
     void (async () => {
       try {
         const linksSnap = await getDocs(
@@ -397,18 +348,43 @@ export async function setStudentLessonStatus(params: {
         for (const linkDoc of linksSnap.docs) {
           const linkData = linkDoc.data() as Record<string, unknown>;
           if (linkData.status === 'approved' && typeof linkData.parentUid === 'string') {
-            await createUserNotification({
-              targetUserId: linkData.parentUid,
-              actorUid: studentUid,
-              type: 'lesson_needs_help',
-              title: `صعوبة في درس: ${subject.title}`,
-              body: `حدّد التلميذ أنه يحتاج مساعدة في ${lessonTitle}`,
-              relatedId: progressId,
-            });
+            const linkId = typeof linkData.linkId === 'string' ? linkData.linkId : linkDoc.id;
+            try {
+              await upsertLessonHelpRequest({
+                linkId,
+                studentUid,
+                parentUid: linkData.parentUid,
+                progressId,
+                stageId: gradeMeta.stageId,
+                stageLabel: gradeMeta.stageLabel,
+                gradeLevel: gradeMeta.gradeLevel,
+                subjectId: subject.subjectId,
+                subjectTitle: textFields.subjectTitle,
+                unitTitle: textFields.unitTitle,
+                lessonId: lesson.lessonId,
+                lessonTitle,
+                issueScope,
+                exerciseTitle: sanitized.exerciseTitle,
+                exerciseNumber: sanitized.exerciseNumber,
+                question: sanitized.studentNote,
+              });
+            } catch {
+              // Fallback notification only if transitioning into needs_help to avoid spam on note edits.
+              if (previousStatus !== 'needs_help') {
+                await createUserNotification({
+                  targetUserId: linkData.parentUid,
+                  actorUid: studentUid,
+                  type: 'lesson_needs_help',
+                  title: `صعوبة في درس: ${subject.title}`,
+                  body: `حدّد التلميذ أنه يحتاج مساعدة في ${lessonTitle}`,
+                  relatedId: `lesson_${progressId}`.slice(0, 128),
+                });
+              }
+            }
           }
         }
       } catch {
-        // Notification is best-effort
+        // Help request sync & notification are best-effort so lesson status saving never breaks.
       }
     })();
   }

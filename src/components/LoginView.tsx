@@ -22,6 +22,8 @@ interface LoginViewProps {
   selectedPlan?: PlanId | null;
   onOpenLanding?: () => void;
   onOpenPricing?: () => void;
+  onOpenPrivacy?: () => void;
+  onOpenTerms?: () => void;
   onGoogleSignIn: () => Promise<void>;
   onEmailSignIn: (email: string, password: string) => Promise<void>;
   onEmailSignUp: (displayName: string, email: string, password: string) => Promise<void>;
@@ -40,6 +42,8 @@ export function LoginView({
   selectedPlan = null,
   onOpenLanding,
   onOpenPricing,
+  onOpenPrivacy,
+  onOpenTerms,
   onGoogleSignIn,
   onEmailSignIn,
   onEmailSignUp,
@@ -457,16 +461,6 @@ export function LoginView({
                   <GoogleLogo className="w-5 h-5 shrink-0" />
                   <span>المتابعة باستخدام Google</span>
                 </button>
-
-                <button
-                  type="button"
-                  disabled
-                  aria-disabled="true"
-                  title="تسجيل الدخول باستخدام Apple غير متاح حالياً"
-                  className="w-full min-h-[42px] px-3 sm:px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/40 text-slate-500 dark:text-slate-400 cursor-not-allowed inline-flex items-center justify-center gap-2 text-xs font-medium text-center leading-snug"
-                >
-                  <span>تسجيل الدخول باستخدام Apple (غير متاح حالياً)</span>
-                </button>
               </div>
             </>
           )}
@@ -499,8 +493,18 @@ export function LoginView({
         </section>
       </main>
 
-      <footer className="py-4 px-6 text-center text-xs text-slate-500 dark:text-slate-400">
+      <footer className="py-4 px-6 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-500 dark:text-slate-400">
         <span>EduParent · تعلم أفضل، متابعة أذكى</span>
+        {onOpenPrivacy && (
+          <button type="button" onClick={onOpenPrivacy} className="hover:text-[#174A7E] dark:hover:text-blue-400 underline cursor-pointer">
+            سياسة الخصوصية
+          </button>
+        )}
+        {onOpenTerms && (
+          <button type="button" onClick={onOpenTerms} className="hover:text-[#174A7E] dark:hover:text-blue-400 underline cursor-pointer">
+            شروط الاستخدام
+          </button>
+        )}
       </footer>
     </div>
   );

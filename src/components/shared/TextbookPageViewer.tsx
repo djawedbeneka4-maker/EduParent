@@ -271,7 +271,11 @@ class QueryChunkPdfRangeTransport extends pdfjsLib.PDFDataRangeTransport {
   }
 }
 
-async function loadCachedPdfDocument(bookId: string, proxyPdfUrl: string): Promise<PDFDocumentProxy> {
+async function loadCachedPdfDocument(
+  bookId: string,
+  proxyPdfUrl: string,
+  prewarmSignal?: AbortSignal,
+): Promise<PDFDocumentProxy> {
   const existing = pdfDocumentCache.get(bookId);
   if (existing) return existing;
 
@@ -280,14 +284,16 @@ async function loadCachedPdfDocument(bookId: string, proxyPdfUrl: string): Promi
 
     // Pre-warm PDF header + xref tail chunks in background for instant first-page parsing
     const chunkCache = getBookChunkCache(proxyPdfUrl);
+    const localPrewarm = new AbortController();
+    const signal = prewarmSignal ?? localPrewarm.signal;
     const firstEnd = Math.min(totalSize - 1, PDF_CHUNK_SIZE - 1);
-    if (!chunkCache.has(`0-${firstEnd}`)) {
-      void fetchExactChunk(proxyPdfUrl, 0, firstEnd, new AbortController().signal).catch(() => {});
+    if (!signal.aborted && !chunkCache.has(`0-${firstEnd}`)) {
+      void fetchExactChunk(proxyPdfUrl, 0, firstEnd, signal).catch(() => {});
     }
     const tailStart = Math.max(0, totalSize - PDF_CHUNK_SIZE);
     const tailEnd = totalSize - 1;
-    if (tailStart > firstEnd && !chunkCache.has(`${tailStart}-${tailEnd}`)) {
-      void fetchExactChunk(proxyPdfUrl, tailStart, tailEnd, new AbortController().signal).catch(() => {});
+    if (!signal.aborted && tailStart > firstEnd && !chunkCache.has(`${tailStart}-${tailEnd}`)) {
+      void fetchExactChunk(proxyPdfUrl, tailStart, tailEnd, signal).catch(() => {});
     }
 
     const transport = new QueryChunkPdfRangeTransport(proxyPdfUrl, totalSize);
@@ -368,13 +374,14 @@ function PdfPageCanvas({
   useEffect(() => {
     let cancelled = false;
     let activeRenderTask: RenderTask | null = null;
+    const prewarmController = new AbortController();
 
     setStatus('loading');
     setErrorDetail(null);
 
     void (async () => {
       try {
-        const pdfDoc = await loadCachedPdfDocument(bookId, proxyPdfUrl);
+        const pdfDoc = await loadCachedPdfDocument(bookId, proxyPdfUrl, prewarmController.signal);
         if (cancelled) return;
 
         const safePage = Math.min(Math.max(1, pageNumber), pdfDoc.numPages);
@@ -440,6 +447,7 @@ function PdfPageCanvas({
 
     return () => {
       cancelled = true;
+      prewarmController.abort();
       if (activeRenderTask) {
         activeRenderTask.cancel();
       }

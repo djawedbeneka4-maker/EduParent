@@ -54,8 +54,14 @@ service cloud.firestore {
     function isLinkedPairWith(otherUid) {
       return isVerifiedUser()
         && (
-          exists(/databases/$(database)/documents/parentStudentLinks/$(request.auth.uid + '_' + otherUid))
-          || exists(/databases/$(database)/documents/parentStudentLinks/$(otherUid + '_' + request.auth.uid))
+          (
+            exists(/databases/$(database)/documents/parentStudentLinks/$(request.auth.uid + '_' + otherUid))
+            && get(/databases/$(database)/documents/parentStudentLinks/$(request.auth.uid + '_' + otherUid)).data.status == 'approved'
+          )
+          || (
+            exists(/databases/$(database)/documents/parentStudentLinks/$(otherUid + '_' + request.auth.uid))
+            && get(/databases/$(database)/documents/parentStudentLinks/$(otherUid + '_' + request.auth.uid)).data.status == 'approved'
+          )
         );
     }
 
@@ -145,7 +151,7 @@ service cloud.firestore {
         && (!('activeLinkCodeExpiresAt' in data) || data.activeLinkCodeExpiresAt is timestamp)
         && (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 60))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 280))
-        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500 && (data.photoURL == '' || data.photoURL.matches('^https://.*'))))
         && data.providerId is string
         && data.providerId in ['google.com', 'password']
         && data.createdAt is timestamp
@@ -234,9 +240,11 @@ service cloud.firestore {
           'studentGradeLevel',
           'codeHashUsed',
           'status',
+          'approvedCountDecremented',
           'createdAt',
           'updatedAt'
         ])
+        && (!('approvedCountDecremented' in data) || data.approvedCountDecremented is bool)
         && isValidId(data.linkId)
         && data.linkId == linkId
         && isValidId(data.parentUid)
@@ -260,71 +268,7 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidSubject(data, subjectId) {
-      return data.keys().hasAll([
-          'subjectId',
-          'title',
-          'iconKey',
-          'order',
-          'lessonCount',
-          'lessons',
-          'createdBy',
-          'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'subjectId',
-          'title',
-          'iconKey',
-          'gradeLevel',
-          'order',
-          'lessonCount',
-          'lessons',
-          'sourceName',
-          'sourceUrl',
-          'sourceYear',
-          'verificationStatus',
-          'curriculumVersion',
-          'createdBy',
-          'createdAt'
-        ])
-        && isValidId(data.subjectId)
-        && data.subjectId == subjectId
-        && data.title is string
-        && data.title.size() >= 1
-        && data.title.size() <= 80
-        && data.iconKey is string
-        && data.iconKey in [
-          'math',
-          'science',
-          'arabic',
-          'english',
-          'french',
-          'physics',
-          'islamic',
-          'civic',
-          'history',
-          'geography',
-          'informatics',
-          'philosophy'
-        ]
-        && (!('gradeLevel' in data) || (data.gradeLevel is string && data.gradeLevel.size() <= 60))
-        && data.order is number
-        && data.order >= 1
-        && data.order <= 100
-        && data.lessonCount is number
-        && data.lessonCount >= 0
-        && data.lessonCount <= 120
-        && data.lessons is list
-        && data.lessons.size() <= 120
-        && (data.lessons.size() == 0 || data.lessons[0] is map)
-        && (!('sourceName' in data) || (data.sourceName is string && data.sourceName.size() <= 160))
-        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 300))
-        && (!('sourceYear' in data) || (data.sourceYear is string && data.sourceYear.size() <= 80))
-        && (!('verificationStatus' in data) || (data.verificationStatus is string && data.verificationStatus in ['verified', 'partial', 'unverified']))
-        && (!('curriculumVersion' in data) || (data.curriculumVersion is number && data.curriculumVersion >= 1 && data.curriculumVersion <= 100))
-        && isValidId(data.createdBy)
-        && data.createdAt is timestamp;
-    }
+    // Global /subjects writes are locked (client falls back to verified built-in catalog).
 
     function isValidLessonProgress(data, userId, progressId) {
       return data.keys().hasAll([
@@ -375,46 +319,8 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidChatMessage(data, linkId, messageId) {
-      return data.keys().hasAll([
-          'messageId',
-          'linkId',
-          'parentUid',
-          'studentUid',
-          'senderUid',
-          'senderRole',
-          'body',
-          'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'messageId',
-          'linkId',
-          'parentUid',
-          'studentUid',
-          'senderUid',
-          'senderRole',
-          'body',
-          'readAt',
-          'createdAt'
-        ])
-        && isValidId(data.messageId)
-        && data.messageId == messageId
-        && isValidId(data.linkId)
-        && data.linkId == linkId
-        && isValidId(data.parentUid)
-        && isValidId(data.studentUid)
-        && data.studentUid != data.parentUid
-        && data.linkId == (data.parentUid + '_' + data.studentUid)
-        && isValidId(data.senderUid)
-        && (data.senderUid == data.parentUid || data.senderUid == data.studentUid)
-        && data.senderRole is string
-        && data.senderRole in ['parent', 'student']
-        && data.body is string
-        && data.body.size() >= 1
-        && data.body.size() <= 2000
-        && (!('readAt' in data) || data.readAt is timestamp)
-        && data.createdAt is timestamp;
-    }
+    // Legacy chat message validator removed — /messages subcollection is locked read/write false
+    // to disable live chat while preserving existing historical records intact.
 
     function isValidHelpRequest(data, linkId, requestId) {
       return data.keys().hasAll([
@@ -531,8 +437,7 @@ service cloud.firestore {
           'link_revoked',
           'lesson_needs_help',
           'help_request',
-          'help_reply',
-          'chat_message'
+          'help_reply'
         ]
         && data.title is string
         && data.title.size() >= 1
@@ -624,6 +529,13 @@ service cloud.firestore {
               || (
                 get(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.status == 'approved'
                 && getAfter(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.status == 'revoked'
+                && getAfter(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.approvedCountDecremented == true
+                && incoming().approvedStudentCount == (existingApprovedCount(existing()) > 0 ? existingApprovedCount(existing()) - 1 : 0)
+              )
+              || (
+                get(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.status == 'revoked'
+                && get(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.approvedCountDecremented == false
+                && getAfter(/databases/$(database)/documents/parentStudentLinks/$(incoming().lastCountLinkId)).data.approvedCountDecremented == true
                 && incoming().approvedStudentCount == (existingApprovedCount(existing()) > 0 ? existingApprovedCount(existing()) - 1 : 0)
               )
             )
@@ -653,7 +565,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if false;
+      allow delete: if isValidId(userId) && isOwner(userId);
 
       match /sessions/{sessionId} {
         allow get: if isValidId(userId)
@@ -679,7 +591,7 @@ service cloud.firestore {
 
       match /meta/{metaId} {
         allow get: if isValidId(userId) && isValidId(metaId) && isOwner(userId);
-        allow list: if false;
+        allow list: if isValidId(userId) && isOwner(userId);
         allow create: if isValidId(userId)
           && isValidId(metaId)
           && isOwner(userId)
@@ -687,7 +599,8 @@ service cloud.firestore {
           && incoming().keys().hasOnly(['seeded', 'createdAt'])
           && incoming().seeded is bool
           && incoming().createdAt == request.time;
-        allow update, delete: if false;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(metaId) && isOwner(userId);
       }
 
       match /lessonProgress/{progressId} {
@@ -729,7 +642,7 @@ service cloud.firestore {
             'updatedAt'
           ]);
 
-        allow delete: if false;
+        allow delete: if isValidId(userId) && isValidId(progressId) && isOwner(userId);
       }
 
       match /notifications/{notificationId} {
@@ -760,29 +673,15 @@ service cloud.firestore {
           && incoming().isRead == true
           && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
 
-        allow delete: if false;
+        allow delete: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
       }
     }
 
     match /subjects/{subjectId} {
       allow get: if isValidId(subjectId) && isVerifiedUser();
-      allow list: if isVerifiedUser() && resource.data.order >= 1;
+      allow list: if isVerifiedUser() && resource.data.gradeLevel is string;
 
-      allow create: if isValidId(subjectId)
-        && isVerifiedUser()
-        && isValidSubject(incoming(), subjectId)
-        && incoming().createdBy == request.auth.uid
-        && incoming().createdAt == request.time;
-
-      allow update: if isValidId(subjectId)
-        && isVerifiedUser()
-        && existing().createdBy == request.auth.uid
-        && isValidSubject(incoming(), subjectId)
-        && incoming().subjectId == existing().subjectId
-        && incoming().createdBy == existing().createdBy
-        && incoming().createdAt == existing().createdAt;
-
-      allow delete: if false;
+      allow create, update, delete: if false;
     }
 
     match /linkCodes/{codeHash} {
@@ -839,22 +738,35 @@ service cloud.firestore {
         && isValidParentStudentLink(incoming(), linkId)
         && incoming().linkId == existing().linkId
         && incoming().parentUid == existing().parentUid
-        && incoming().parentName == existing().parentName
         && incoming().studentUid == existing().studentUid
-        && incoming().studentName == existing().studentName
-        && incoming().studentEmail == existing().studentEmail
         && incoming().codeHashUsed == existing().codeHashUsed
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           (
             existing().parentUid == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && incoming().studentName == existing().studentName
+            && incoming().studentEmail == existing().studentEmail
             && (
-              (existing().status == 'pending' && incoming().status == 'rejected')
+              (
+                existing().status == 'pending'
+                && incoming().status == 'rejected'
+                && (
+                  (
+                    incoming().parentName == existing().parentName
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                  )
+                  || (
+                    incoming().parentName == 'حساب محذوف'
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'parentName', 'updatedAt'])
+                  )
+                )
+              )
               || (
                 existing().status == 'pending'
                 && incoming().status == 'approved'
+                && incoming().parentName == existing().parentName
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
                 && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.lastCountLinkId == linkId
                 && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.approvedStudentCount == existingApprovedCount(get(/databases/$(database)/documents/users/$(existing().parentUid)).data) + 1
                 && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.approvedStudentCount <= allowedMaxStudents(get(/databases/$(database)/documents/users/$(existing().parentUid)).data)
@@ -862,62 +774,95 @@ service cloud.firestore {
               || (
                 existing().status == 'approved'
                 && incoming().status == 'revoked'
+                && incoming().approvedCountDecremented == true
+                && (
+                  (
+                    incoming().parentName == existing().parentName
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedCountDecremented', 'updatedAt'])
+                  )
+                  || (
+                    incoming().parentName == 'حساب محذوف'
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedCountDecremented', 'parentName', 'updatedAt'])
+                  )
+                )
                 && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.lastCountLinkId == linkId
                 && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.approvedStudentCount == (existingApprovedCount(get(/databases/$(database)/documents/users/$(existing().parentUid)).data) > 0 ? existingApprovedCount(get(/databases/$(database)/documents/users/$(existing().parentUid)).data) - 1 : 0)
+              )
+              || (
+                existing().status == 'revoked'
+                && existing().approvedCountDecremented == false
+                && incoming().status == 'revoked'
+                && incoming().approvedCountDecremented == true
+                && incoming().parentName == existing().parentName
+                && incoming().diff(existing()).affectedKeys().hasOnly(['approvedCountDecremented', 'updatedAt'])
+                && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.lastCountLinkId == linkId
+                && getAfter(/databases/$(database)/documents/users/$(existing().parentUid)).data.approvedStudentCount == (existingApprovedCount(get(/databases/$(database)/documents/users/$(existing().parentUid)).data) > 0 ? existingApprovedCount(get(/databases/$(database)/documents/users/$(existing().parentUid)).data) - 1 : 0)
+              )
+              || (
+                existing().status in ['rejected', 'revoked']
+                && incoming().status == existing().status
+                && incoming().parentName == 'حساب محذوف'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['parentName', 'updatedAt'])
               )
             )
           )
           || (
             existing().studentUid == request.auth.uid
-            && existing().status in ['pending', 'approved']
-            && incoming().status == existing().status
-            && 'studentGradeLevel' in incoming()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['studentGradeLevel', 'updatedAt'])
+            && incoming().parentName == existing().parentName
+            && (
+              (
+                existing().status in ['pending', 'approved']
+                && incoming().status == existing().status
+                && incoming().studentName == existing().studentName
+                && incoming().studentEmail == existing().studentEmail
+                && 'studentGradeLevel' in incoming()
+                && incoming().diff(existing()).affectedKeys().hasOnly(['studentGradeLevel', 'updatedAt'])
+              )
+              || (
+                existing().status == 'approved'
+                && incoming().status == 'revoked'
+                && incoming().approvedCountDecremented == false
+                && (
+                  (
+                    incoming().studentName == existing().studentName
+                    && incoming().studentEmail == existing().studentEmail
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedCountDecremented', 'updatedAt'])
+                  )
+                  || (
+                    incoming().studentName == 'حساب محذوف'
+                    && incoming().studentEmail == 'deleted@eduparent.local'
+                    && incoming().studentGradeLevel == ''
+                    && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedCountDecremented', 'studentName', 'studentEmail', 'studentGradeLevel', 'updatedAt'])
+                  )
+                )
+              )
+              || (
+                existing().status in ['rejected', 'revoked']
+                && incoming().status == existing().status
+                && incoming().studentName == 'حساب محذوف'
+                && incoming().studentEmail == 'deleted@eduparent.local'
+                && incoming().studentGradeLevel == ''
+                && incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'studentEmail', 'studentGradeLevel', 'updatedAt'])
+              )
+            )
           )
         );
 
       allow delete: if isVerifiedUser()
         && isValidId(linkId)
         && existing().studentUid == request.auth.uid
-        && existing().status in ['rejected', 'revoked'];
+        && (
+          existing().status in ['pending', 'rejected']
+          || (
+            existing().status == 'revoked'
+            && (!('approvedCountDecremented' in existing()) || existing().approvedCountDecremented == true)
+          )
+        );
 
       match /messages/{messageId} {
-        allow get: if isValidId(linkId)
-          && isValidId(messageId)
-          && isApprovedLinkParticipant(linkId);
-
-        allow list: if isValidId(linkId)
-          && isApprovedLinkParticipant(linkId);
-
-        allow create: if isValidId(linkId)
-          && isValidId(messageId)
-          && isApprovedLinkParticipant(linkId)
-          && isValidChatMessage(incoming(), linkId, messageId)
-          && incoming().parentUid == get(/databases/$(database)/documents/parentStudentLinks/$(linkId)).data.parentUid
-          && incoming().studentUid == get(/databases/$(database)/documents/parentStudentLinks/$(linkId)).data.studentUid
-          && incoming().senderUid == request.auth.uid
-          && incoming().senderRole == (request.auth.uid == incoming().parentUid ? 'parent' : 'student')
-          && !('readAt' in incoming())
-          && incoming().createdAt == request.time;
-
-        allow update: if isValidId(linkId)
-          && isValidId(messageId)
-          && isApprovedLinkParticipant(linkId)
-          && isValidChatMessage(incoming(), linkId, messageId)
-          && existing().senderUid != request.auth.uid
-          && !('readAt' in existing())
-          && incoming().readAt == request.time
-          && incoming().messageId == existing().messageId
-          && incoming().linkId == existing().linkId
-          && incoming().parentUid == existing().parentUid
-          && incoming().studentUid == existing().studentUid
-          && incoming().senderUid == existing().senderUid
-          && incoming().senderRole == existing().senderRole
-          && incoming().body == existing().body
-          && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['readAt']);
-
-        allow delete: if false;
+        // Live chat feature removed from EduParent UI & services.
+        // Historical message documents are preserved untouched in Firestore.
+        allow read, write: if false;
       }
 
       match /helpRequests/{requestId} {
@@ -957,13 +902,24 @@ service cloud.firestore {
           && incoming().subjectTitle == existing().subjectTitle
           && incoming().lessonId == existing().lessonId
           && incoming().lessonTitle == existing().lessonTitle
-          && incoming().issueScope == existing().issueScope
-          && incoming().question == existing().question
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
             (
+              existing().studentUid == request.auth.uid
+              && existing().status == 'open'
+              && incoming().status == 'open'
+              && !('parentReply' in incoming())
+              && !('repliedAt' in incoming())
+              && !('resolvedAt' in incoming())
+              && !('resolvedByUid' in incoming())
+              && !('resolvedByRole' in incoming())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['stageId', 'stageLabel', 'gradeLevel', 'unitTitle', 'issueScope', 'exerciseTitle', 'exerciseNumber', 'question', 'updatedAt'])
+            )
+            || (
               existing().parentUid == request.auth.uid
+              && incoming().issueScope == existing().issueScope
+              && incoming().question == existing().question
               && incoming().status == 'answered'
               && 'parentReply' in incoming()
               && incoming().parentReply.size() >= 1
@@ -975,6 +931,8 @@ service cloud.firestore {
             )
             || (
               (existing().parentUid == request.auth.uid || existing().studentUid == request.auth.uid)
+              && incoming().issueScope == existing().issueScope
+              && incoming().question == existing().question
               && existing().status in ['open', 'answered']
               && incoming().status == 'resolved'
               && incoming().resolvedAt == request.time
@@ -984,7 +942,10 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if false;
+        allow delete: if isValidId(linkId)
+          && isValidId(requestId)
+          && isApprovedLinkParticipant(linkId)
+          && existing().studentUid == request.auth.uid;
       }
     }
   }

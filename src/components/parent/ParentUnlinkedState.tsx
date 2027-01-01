@@ -84,7 +84,7 @@ export function ParentUnlinkedState({
         </header>
       )}
 
-      <main className="max-w-3xl mx-auto px-3.5 sm:px-6 pt-8 sm:pt-14 pb-8">
+      <main data-clarity-mask="true" className="max-w-3xl mx-auto px-3.5 sm:px-6 pt-8 sm:pt-14 pb-8">
         <section
           aria-labelledby="unlinked-parent-heading"
           className="bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs p-6 sm:p-10 text-center space-y-6"

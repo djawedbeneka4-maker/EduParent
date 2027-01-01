@@ -252,7 +252,11 @@ export function buildUserProfileBase(user: AuthUserSeed): {
     providerId,
   };
 
-  if (photo.length > 0 && photo.length <= PROFILE_LIMITS.PHOTO_URL_MAX) {
+  if (
+    photo.length > 0 &&
+    photo.length <= PROFILE_LIMITS.PHOTO_URL_MAX &&
+    photo.startsWith('https://')
+  ) {
     base.photoURL = photo;
   }
 
@@ -305,6 +309,9 @@ export function formatAuthErrorArabic(errorCodeOrMessage: string): string {
   }
   if (code.includes('auth/requires-recent-login')) {
     return 'لأسباب أمنية، يرجى إعادة تسجيل الدخول ثم المحاولة مرة أخرى.';
+  }
+  if (code.includes('auth/email-not-verified')) {
+    return 'يرجى تأكيد بريدك الإلكتروني أولاً قبل المتابعة.';
   }
   if (code.includes('unsupported-provider')) {
     return 'طريقة تسجيل الدخول هذه غير مدعومة.';

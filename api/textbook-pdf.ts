@@ -96,8 +96,8 @@ interface VerifiedEntitlementEntry {
 }
 
 const entitlementCache = new Map<string, VerifiedEntitlementEntry>();
-// Revalidate live Firestore entitlement on every request so downgrades apply immediately.
-const ENTITLEMENT_CACHE_TTL_MS = 0;
+// Short bounded cache (30s) avoids hammering Auth/Firestore on burst PDF chunk requests.
+const ENTITLEMENT_CACHE_TTL_MS = 30_000;
 const MAX_ENTITLEMENT_CACHE_ENTRIES = 256;
 let cachedFirebaseConfig: FirebaseServerConfig | null | undefined;
 
@@ -238,6 +238,9 @@ async function verifyPdfEntitlement(req: IncomingMessage): Promise<
         error: 'PLAN_REQUIRED_FOR_PDF',
         message: 'الوصول إلى الكتب المدرسية PDF متاح في خطتي Pro وPremium فقط.',
       };
+    }
+    if (cached) {
+      entitlementCache.delete(tokenHash);
     }
   }
 
@@ -1099,10 +1102,10 @@ export async function handleTextbookPdfRequest(
       return;
     }
     const message = err instanceof Error ? err.message : 'Textbook storage error';
+    console.error('[textbook-pdf] storage read failed:', message);
     sendJson(res, 502, {
       error: 'TEXTBOOK_STORAGE_READ_FAILED',
       message: 'تعذّر قراءة ملف الكتاب المدرسي من مخزن المنصة حالياً.',
-      detail: message,
     });
   }
 }

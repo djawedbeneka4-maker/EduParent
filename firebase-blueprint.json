@@ -283,8 +283,12 @@
         "status": {
           "type": "string",
           "enum": ["pending", "approved", "rejected", "revoked"],
-          "description": "Approval status controlled by the parent.",
+          "description": "Approval status controlled by parent (student may revoke approved links).",
           "maxLength": 16
+        },
+        "approvedCountDecremented": {
+          "type": "boolean",
+          "description": "Tracks whether parent approvedStudentCount was decremented once for a revoked link."
         },
         "createdAt": {
           "type": "string",
@@ -730,8 +734,7 @@
             "link_revoked",
             "lesson_needs_help",
             "help_request",
-            "help_reply",
-            "chat_message"
+            "help_reply"
           ],
           "maxLength": 32
         },
@@ -810,7 +813,7 @@
       "schema": {
         "$ref": "#/entities/ChatMessage"
       },
-      "description": "Real-time messages inside an approved parent-student link."
+      "description": "Legacy chat collection locked read/write false; existing documents preserved untouched."
     },
     "/parentStudentLinks/{linkId}/helpRequests/{requestId}": {
       "schema": {

@@ -21,6 +21,8 @@ interface LandingPageProps {
   onNavigatePricing: () => void;
   onNavigateLogin: () => void;
   onNavigateDashboard?: () => void;
+  onNavigatePrivacy?: () => void;
+  onNavigateTerms?: () => void;
 }
 
 const PROBLEM_POINTS = [
@@ -122,6 +124,8 @@ export function LandingPage({
   onNavigatePricing,
   onNavigateLogin,
   onNavigateDashboard,
+  onNavigatePrivacy,
+  onNavigateTerms,
 }: LandingPageProps) {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [problemImgFailed, setProblemImgFailed] = useState(false);
@@ -478,7 +482,7 @@ export function LandingPage({
             <span aria-hidden="true">·</span>
             <span>متابعة واضحة لفهم الدروس</span>
           </div>
-          <div className="flex flex-wrap items-center gap-5">
+          <div className="flex flex-wrap items-center justify-center gap-5">
             <button
               type="button"
               onClick={onNavigatePricing}
@@ -486,6 +490,24 @@ export function LandingPage({
             >
               الاشتراكات
             </button>
+            {onNavigatePrivacy && (
+              <button
+                type="button"
+                onClick={onNavigatePrivacy}
+                className="hover:text-[#174A7E] dark:hover:text-blue-400 font-medium cursor-pointer"
+              >
+                سياسة الخصوصية
+              </button>
+            )}
+            {onNavigateTerms && (
+              <button
+                type="button"
+                onClick={onNavigateTerms}
+                className="hover:text-[#174A7E] dark:hover:text-blue-400 font-medium cursor-pointer"
+              >
+                شروط الاستخدام
+              </button>
+            )}
             {isAuthenticated && onNavigateDashboard ? (
               <button
                 type="button"

@@ -128,7 +128,10 @@ export function NeedsHelpLessonDetailsBody({
                   <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     التمرين المحدد
                   </dt>
-                  <dd className="font-bold text-[#0F172A] dark:text-white break-words">
+                  <dd
+                    data-clarity-mask="true"
+                    className="font-bold text-[#0F172A] dark:text-white break-words"
+                  >
                     {record.exerciseTitle}
                   </dd>
                 </div>
@@ -145,7 +148,10 @@ export function NeedsHelpLessonDetailsBody({
                   <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     رقم التمرين
                   </dt>
-                  <dd className="font-bold text-[#0F172A] dark:text-white tabular-nums break-words">
+                  <dd
+                    data-clarity-mask="true"
+                    className="font-bold text-[#0F172A] dark:text-white tabular-nums break-words"
+                  >
                     {record.exerciseNumber}
                   </dd>
                 </div>

@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
@@ -20,18 +21,6 @@ import {
 } from '../utils/helpRequests';
 import type { AccountRole } from '../utils/linkCodes';
 import { timestampToMs } from './userService';
-
-export interface ChatMessageRecord {
-  id: string;
-  linkId: string;
-  parentUid: string;
-  studentUid: string;
-  senderUid: string;
-  senderRole: AccountRole;
-  body: string;
-  readAtMs: number | null;
-  createdAtMs: number;
-}
 
 export type HelpRequestStatus = 'open' | 'answered' | 'resolved';
 
@@ -69,8 +58,7 @@ export type NotificationType =
   | 'link_revoked'
   | 'lesson_needs_help'
   | 'help_request'
-  | 'help_reply'
-  | 'chat_message';
+  | 'help_reply';
 
 export interface NotificationRecord {
   id: string;
@@ -86,20 +74,6 @@ export interface NotificationRecord {
 
 function generateDocId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-}
-
-function mapChatDoc(data: Record<string, unknown>, id: string): ChatMessageRecord {
-  return {
-    id: typeof data.messageId === 'string' ? data.messageId : id,
-    linkId: String(data.linkId ?? ''),
-    parentUid: String(data.parentUid ?? ''),
-    studentUid: String(data.studentUid ?? ''),
-    senderUid: String(data.senderUid ?? ''),
-    senderRole: data.senderRole === 'parent' ? 'parent' : 'student',
-    body: String(data.body ?? ''),
-    readAtMs: data.readAt ? timestampToMs(data.readAt, 0) : null,
-    createdAtMs: timestampToMs(data.createdAt, Date.now()),
-  };
 }
 
 function mapHelpDoc(data: Record<string, unknown>, id: string): HelpRequestRecord {
@@ -144,12 +118,24 @@ function mapHelpDoc(data: Record<string, unknown>, id: string): HelpRequestRecor
   };
 }
 
-function mapNotificationDoc(data: Record<string, unknown>, id: string): NotificationRecord {
+function mapNotificationDoc(data: Record<string, unknown>, id: string): NotificationRecord | null {
+  const rawType = typeof data.type === 'string' ? data.type : '';
+  if (
+    rawType !== 'link_request' &&
+    rawType !== 'link_approved' &&
+    rawType !== 'link_rejected' &&
+    rawType !== 'link_revoked' &&
+    rawType !== 'lesson_needs_help' &&
+    rawType !== 'help_request' &&
+    rawType !== 'help_reply'
+  ) {
+    return null;
+  }
   return {
     id: typeof data.notificationId === 'string' ? data.notificationId : id,
     userId: String(data.userId ?? ''),
     actorId: typeof data.actorUid === 'string' ? data.actorUid : null,
-    type: (data.type as NotificationType) ?? 'chat_message',
+    type: rawType,
     title: String(data.title ?? ''),
     body: String(data.body ?? ''),
     relatedId: typeof data.relatedId === 'string' ? data.relatedId : null,
@@ -185,100 +171,109 @@ export async function createUserNotification(params: {
   }
 }
 
-export async function sendChatMessage(params: {
+export async function upsertLessonHelpRequest(params: {
   linkId: string;
-  parentUid: string;
   studentUid: string;
-  senderUid: string;
-  senderRole: AccountRole;
-  body: string;
-}): Promise<void> {
-  const trimmed = params.body.trim();
-  if (!trimmed) {
-    throw new Error('يرجى كتابة نص الرسالة أولاً.');
-  }
-  if (trimmed.length > 2000) {
-    throw new Error('الرسالة طويلة جداً (الحد الأقصى 2000 حرف).');
+  parentUid: string;
+  progressId: string;
+  stageId?: 'primary' | 'middle' | 'secondary';
+  stageLabel?: string;
+  gradeLevel?: string;
+  subjectId: string;
+  subjectTitle: string;
+  unitTitle?: string;
+  lessonId: string;
+  lessonTitle: string;
+  issueScope: 'lesson' | 'exercise';
+  exerciseTitle?: string;
+  exerciseNumber?: string;
+  question: string;
+}): Promise<{ requestId: string; notified: boolean }> {
+  const cleanQuestion =
+    params.question.trim().slice(0, 1500) ||
+    'حدّد التلميذ هذا الدرس بأنه يحتاج إلى مساعدة.';
+  const cleanExerciseTitle =
+    params.issueScope === 'exercise' ? (params.exerciseTitle ?? '').trim().slice(0, 160) : '';
+  const cleanExerciseNumber =
+    params.issueScope === 'exercise' ? (params.exerciseNumber ?? '').trim().slice(0, 32) : '';
+  const cleanStageLabel = params.stageLabel ? params.stageLabel.slice(0, 40) : undefined;
+  const cleanGradeLevel = params.gradeLevel ? params.gradeLevel.slice(0, 60) : undefined;
+  const cleanUnitTitle = (params.unitTitle ?? '').slice(0, 140);
+
+  const deterministicId = `lesson_${params.progressId}`.slice(0, 128);
+  const deterministicRef = doc(db, 'parentStudentLinks', params.linkId, 'helpRequests', deterministicId);
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(deterministicRef);
+  } catch {
+    existingSnap = null;
   }
 
-  const messageId = generateDocId('msg');
-  const path = `parentStudentLinks/${params.linkId}/messages/${messageId}`;
+  if (existingSnap && existingSnap.exists()) {
+    const existingData = existingSnap.data() as Record<string, unknown>;
+    if (existingData.status === 'open') {
+      const path = `parentStudentLinks/${params.linkId}/helpRequests/${deterministicId}`;
+      try {
+        await updateDoc(deterministicRef, {
+          ...(params.stageId ? { stageId: params.stageId } : {}),
+          ...(cleanStageLabel ? { stageLabel: cleanStageLabel } : {}),
+          ...(cleanGradeLevel ? { gradeLevel: cleanGradeLevel } : {}),
+          unitTitle: cleanUnitTitle,
+          issueScope: params.issueScope,
+          exerciseTitle: cleanExerciseTitle,
+          exerciseNumber: cleanExerciseNumber,
+          question: cleanQuestion,
+          updatedAt: serverTimestamp(),
+        });
+        return { requestId: deterministicId, notified: false };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, path);
+      }
+    }
+  }
+
+  const requestId =
+    existingSnap && existingSnap.exists() ? generateDocId('help') : deterministicId;
+  const path = `parentStudentLinks/${params.linkId}/helpRequests/${requestId}`;
   try {
-    await setDoc(doc(db, 'parentStudentLinks', params.linkId, 'messages', messageId), {
-      messageId,
+    await setDoc(doc(db, 'parentStudentLinks', params.linkId, 'helpRequests', requestId), {
+      requestId,
       linkId: params.linkId,
-      parentUid: params.parentUid,
       studentUid: params.studentUid,
-      senderUid: params.senderUid,
-      senderRole: params.senderRole,
-      body: trimmed,
+      parentUid: params.parentUid,
+      ...(params.stageId ? { stageId: params.stageId } : {}),
+      ...(cleanStageLabel ? { stageLabel: cleanStageLabel } : {}),
+      ...(cleanGradeLevel ? { gradeLevel: cleanGradeLevel } : {}),
+      subjectId: params.subjectId,
+      subjectTitle: params.subjectTitle.slice(0, 80),
+      unitTitle: cleanUnitTitle,
+      lessonId: params.lessonId,
+      lessonTitle: params.lessonTitle.slice(0, 140),
+      issueScope: params.issueScope,
+      exerciseTitle: cleanExerciseTitle,
+      exerciseNumber: cleanExerciseNumber,
+      question: cleanQuestion,
+      status: 'open',
       createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
 
-  const targetUserId =
-    params.senderUid === params.parentUid ? params.studentUid : params.parentUid;
-  const senderLabel = params.senderRole === 'parent' ? 'رسالة من ولي الأمر' : 'رسالة من التلميذ';
+  const gradeSummary = cleanGradeLevel ? ` (${cleanGradeLevel})` : '';
+  const exerciseSuffix = cleanExerciseNumber ? ` — تمرين ${cleanExerciseNumber}` : '';
   void createUserNotification({
-    targetUserId,
-    actorUid: params.senderUid,
-    type: 'chat_message',
-    title: senderLabel,
-    body: trimmed.slice(0, 160),
-    relatedId: params.linkId,
+    targetUserId: params.parentUid,
+    actorUid: params.studentUid,
+    type: 'help_request',
+    title: `طلب مساعدة: ${params.subjectTitle}${gradeSummary}`,
+    body: `${params.lessonTitle}${exerciseSuffix}: ${cleanQuestion.slice(0, 120)}`,
+    relatedId: requestId,
   }).catch(() => {});
-}
 
-export async function markChatMessagesRead(
-  linkId: string,
-  unreadMessageIds: string[],
-): Promise<void> {
-  if (unreadMessageIds.length === 0) return;
-  const batch = writeBatch(db);
-  for (const id of unreadMessageIds.slice(0, 50)) {
-    batch.update(doc(db, 'parentStudentLinks', linkId, 'messages', id), {
-      readAt: serverTimestamp(),
-    });
-  }
-  try {
-    await batch.commit();
-  } catch {
-    // Non-critical read-receipt failure
-  }
-}
-
-export function subscribeChatMessages(
-  linkId: string,
-  onMessages: (items: ChatMessageRecord[]) => void,
-  onError?: (err: Error) => void,
-): () => void {
-  const path = `parentStudentLinks/${linkId}/messages`;
-  const q = query(
-    collection(db, 'parentStudentLinks', linkId, 'messages'),
-    orderBy('createdAt', 'asc'),
-    limit(150),
-  );
-
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items = snap.docs.map((d) =>
-        mapChatDoc(d.data() as Record<string, unknown>, d.id),
-      );
-      onMessages(items);
-    },
-    (err) => {
-      try {
-        handleFirestoreError(err, OperationType.LIST, path);
-      } catch (wrapped) {
-        if (onError) {
-          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-        }
-      }
-    },
-  );
+  return { requestId, notified: true };
 }
 
 export async function createHelpRequest(params: {
@@ -502,7 +497,10 @@ export function subscribeNotifications(
   return onSnapshot(
     q,
     (snap) => {
-      onData(snap.docs.map((d) => mapNotificationDoc(d.data() as Record<string, unknown>, d.id)));
+      const items = snap.docs
+        .map((d) => mapNotificationDoc(d.data() as Record<string, unknown>, d.id))
+        .filter((item): item is NotificationRecord => item !== null);
+      onData(items);
     },
     (err) => {
       console.error('Notifications listener error:', path, err);

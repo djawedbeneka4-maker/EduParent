@@ -1,4 +1,12 @@
-import type { User } from 'firebase/auth';
+import {
+  deleteUser,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  sendEmailVerification,
+  updatePassword,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -11,12 +19,12 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, googleProvider } from '../firebase';
 import {
   buildUserProfileBase,
   formatDeviceLabel,
@@ -360,9 +368,222 @@ export async function deleteSignInSession(uid: string, sessionId: string): Promi
   }
 }
 
-export async function touchUserSessionNote(uid: string, sessionId: string): Promise<void> {
-  const ref = doc(db, 'users', uid, 'sessions', sessionId);
-  await setDoc(ref, {}, { merge: true });
+async function deleteCollectionDocsInBatches(pathSegments: [string, ...string[]]): Promise<void> {
+  const [first, ...rest] = pathSegments;
+  const colRef = collection(db, first, ...rest);
+  while (true) {
+    const snap = await getDocs(query(colRef, limit(40)));
+    if (snap.empty) break;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    if (snap.size < 40) break;
+  }
+}
+
+export async function resendVerificationEmailForUser(user: User): Promise<void> {
+  await sendEmailVerification(user);
+}
+
+export async function changePasswordForUser(params: {
+  user: User;
+  currentPassword: string;
+  newPassword: string;
+}): Promise<void> {
+  const { user, currentPassword, newPassword } = params;
+  if (!user.email) {
+    throw new Error('لا يوجد بريد إلكتروني مرتبط بهذا الحساب.');
+  }
+  const credential = EmailAuthProvider.credential(user.email, currentPassword);
+  await reauthenticateWithCredential(user, credential);
+  await updatePassword(user, newPassword);
+}
+
+const DELETED_DISPLAY_NAME = 'حساب محذوف';
+const DELETED_STUDENT_EMAIL = 'deleted@eduparent.local';
+
+function extractFirebaseErrorCode(err: unknown): string {
+  if (err && typeof err === 'object' && 'code' in err && typeof err.code === 'string') {
+    return err.code;
+  }
+  return '';
+}
+
+export async function deleteUserAccountAndData(params: {
+  user: User;
+  profile?: Pick<UserProfile, 'role' | 'activeLinkCodeHash' | 'approvedStudentCount'> | null;
+  currentPassword?: string;
+}): Promise<void> {
+  const { user, profile, currentPassword } = params;
+  const uid = user.uid;
+
+  // 1) Re-authenticate BEFORE deleting or modifying any Firestore document.
+  const providerIds = user.providerData.map((p) => p.providerId);
+  if (providerIds.includes('password')) {
+    if (!currentPassword || currentPassword.trim().length === 0) {
+      throw new Error('أدخل كلمة المرور الحالية لإعادة تأكيد هويتك قبل حذف الحساب.');
+    }
+    if (!user.email) {
+      throw new Error('لا يوجد بريد إلكتروني مرتبط بهذا الحساب.');
+    }
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+  } else if (providerIds.includes('google.com')) {
+    await reauthenticateWithPopup(user, googleProvider);
+  }
+
+  // 2) Resolve current user role & active link code from profile (or Firestore fallback).
+  const userRef = doc(db, 'users', uid);
+  let role = profile?.role;
+  let activeLinkCodeHash = profile?.activeLinkCodeHash;
+  let runningApprovedCount =
+    typeof profile?.approvedStudentCount === 'number' &&
+    Number.isInteger(profile.approvedStudentCount) &&
+    profile.approvedStudentCount >= 0
+      ? profile.approvedStudentCount
+      : 0;
+
+  const userSnap = await getDoc(userRef);
+  if (userSnap.exists()) {
+    const userData = userSnap.data() as Record<string, unknown>;
+    if (userData.role === 'parent' || userData.role === 'student') {
+      role = userData.role;
+    }
+    if (typeof userData.activeLinkCodeHash === 'string' && userData.activeLinkCodeHash.length === 64) {
+      activeLinkCodeHash = userData.activeLinkCodeHash;
+    }
+    if (
+      typeof userData.approvedStudentCount === 'number' &&
+      Number.isInteger(userData.approvedStudentCount) &&
+      userData.approvedStudentCount >= 0
+    ) {
+      runningApprovedCount = userData.approvedStudentCount;
+    }
+  }
+
+  // 3) Clean up role-specific shared collections safely without touching other users' data
+  //    and without touching legacy /parentStudentLinks/{linkId}/messages archives.
+  if (role === 'parent') {
+    if (activeLinkCodeHash && /^[a-f0-9]{64}$/.test(activeLinkCodeHash)) {
+      const codeRef = doc(db, 'linkCodes', activeLinkCodeHash);
+      try {
+        await deleteDoc(codeRef);
+      } catch (err) {
+        const code = extractFirebaseErrorCode(err);
+        if (code !== 'not-found') {
+          handleFirestoreError(err, OperationType.DELETE, `linkCodes/${activeLinkCodeHash}`);
+        }
+      }
+    }
+
+    const linksSnap = await getDocs(
+      query(collection(db, 'parentStudentLinks'), where('parentUid', '==', uid), limit(100)),
+    );
+    for (const linkDoc of linksSnap.docs) {
+      const data = linkDoc.data() as Record<string, unknown>;
+      const status = typeof data.status === 'string' ? data.status : '';
+      const linkPath = `parentStudentLinks/${linkDoc.id}`;
+      try {
+        if (status === 'approved') {
+          const nextCount = runningApprovedCount > 0 ? runningApprovedCount - 1 : 0;
+          const batch = writeBatch(db);
+          batch.update(linkDoc.ref, {
+            status: 'revoked',
+            approvedCountDecremented: true,
+            parentName: DELETED_DISPLAY_NAME,
+            updatedAt: serverTimestamp(),
+          });
+          batch.update(userRef, {
+            approvedStudentCount: nextCount,
+            lastCountLinkId: linkDoc.id,
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+          runningApprovedCount = nextCount;
+        } else if (status === 'pending') {
+          await updateDoc(linkDoc.ref, {
+            status: 'rejected',
+            parentName: DELETED_DISPLAY_NAME,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (status === 'rejected' || status === 'revoked') {
+          if (data.parentName !== DELETED_DISPLAY_NAME) {
+            await updateDoc(linkDoc.ref, {
+              parentName: DELETED_DISPLAY_NAME,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, linkPath);
+      }
+    }
+  } else if (role === 'student') {
+    const linksSnap = await getDocs(
+      query(collection(db, 'parentStudentLinks'), where('studentUid', '==', uid), limit(100)),
+    );
+    for (const linkDoc of linksSnap.docs) {
+      const data = linkDoc.data() as Record<string, unknown>;
+      const status = typeof data.status === 'string' ? data.status : '';
+      const linkPath = `parentStudentLinks/${linkDoc.id}`;
+
+      if (status === 'approved') {
+        // Delete student's own help requests FIRST while link is still approved.
+        await deleteCollectionDocsInBatches(['parentStudentLinks', linkDoc.id, 'helpRequests']);
+        // Revoke & anonymize link while preserving approvedCountDecremented: false
+        // so the parent's approvedStudentCount reconciles accurately on next load.
+        try {
+          await updateDoc(linkDoc.ref, {
+            status: 'revoked',
+            approvedCountDecremented: false,
+            studentName: DELETED_DISPLAY_NAME,
+            studentEmail: DELETED_STUDENT_EMAIL,
+            studentGradeLevel: '',
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, linkPath);
+        }
+      } else if (status === 'revoked' && data.approvedCountDecremented === false) {
+        // Pending counter decrement for parent: anonymize PII without deleting the link.
+        try {
+          await updateDoc(linkDoc.ref, {
+            studentName: DELETED_DISPLAY_NAME,
+            studentEmail: DELETED_STUDENT_EMAIL,
+            studentGradeLevel: '',
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, linkPath);
+        }
+      } else if (status === 'pending' || status === 'rejected' || status === 'revoked') {
+        try {
+          await deleteDoc(linkDoc.ref);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, linkPath);
+        }
+      }
+    }
+  }
+
+  // 4) Delete all owner-scoped subcollections (fail loudly rather than swallowing errors).
+  const subcollections = ['sessions', 'lessonProgress', 'notifications', 'meta'] as const;
+  for (const sub of subcollections) {
+    try {
+      await deleteCollectionDocsInBatches(['users', uid, sub]);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `users/${uid}/${sub}`);
+    }
+  }
+
+  // 5) Delete owner profile document, then Firebase Auth user.
+  try {
+    await deleteDoc(userRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}`);
+  }
+
+  await deleteUser(user);
 }
 
 export function subscribeUserProfile(

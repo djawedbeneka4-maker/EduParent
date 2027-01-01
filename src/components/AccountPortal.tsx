@@ -15,11 +15,12 @@ import {
   UserX,
   Users,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import type { ThemeMode } from '../hooks/useTheme';
 import type { GeneratedLinkCodeResult, ParentStudentLink } from '../services/linkService';
 import { loadOrSeedSubjects, subscribeStudentLessonProgress } from '../services/studyService';
 import type { SignInSession, UserProfile } from '../services/userService';
-import { PROFILE_LIMITS, sanitizeProfilePreferences } from '../utils/authRules';
+import { PROFILE_LIMITS, formatAuthErrorArabic, sanitizeProfilePreferences } from '../utils/authRules';
 import {
   ALGERIA_2AM_GRADE_LEVEL,
   DEFAULT_CURRICULUM_SUBJECTS,
@@ -89,6 +90,10 @@ interface AccountPortalProps {
   onUpdateGradeLevel?: (gradeLevel: string) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
   onRefreshSessions: () => Promise<void>;
+  onStudentUnlink?: (link: ParentStudentLink) => Promise<void>;
+  onResendVerification?: () => Promise<void>;
+  onChangePassword?: (currentPassword: string, newPassword: string) => Promise<void>;
+  onDeleteAccount?: (currentPassword?: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onOpenPricing?: () => void;
   onOpenLanding?: () => void;
@@ -141,6 +146,10 @@ export function AccountPortal({
   onUpdateGradeLevel,
   onDeleteSession,
   onRefreshSessions,
+  onStudentUnlink,
+  onResendVerification,
+  onChangePassword,
+  onDeleteAccount,
   onSignOut,
   onOpenPricing,
   onOpenLanding,
@@ -170,6 +179,21 @@ export function AccountPortal({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyFeedback, setVerifyFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const isEmailVerified = Boolean(auth.currentUser?.emailVerified);
 
   const [inspectedStudent, setInspectedStudent] = useState<{ uid: string; name: string } | null>(null);
   const [inspectedGradeLevel, setInspectedGradeLevel] = useState<string>(ALGERIA_2AM_GRADE_LEVEL);
@@ -497,7 +521,10 @@ export function AccountPortal({
                   <ArrowRight className="w-4 h-4 text-[#0F172A] dark:text-white" aria-hidden="true" />
                 </button>
                 <div className="min-w-0">
-                  <h1 className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white truncate">
+                  <h1
+                    data-clarity-mask="true"
+                    className="text-base sm:text-lg font-bold text-[#0F172A] dark:text-white truncate"
+                  >
                     متابعة التلميذ: {inspectedStudent.name}
                   </h1>
                   <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
@@ -1005,11 +1032,52 @@ export function AccountPortal({
                   {profile.providerId === 'google.com' && <GoogleLogo className="w-3.5 h-3.5" />}
                   <span>
                     {profile.providerId === 'google.com'
-                      ? 'حساب جوجل موثّق'
-                      : 'بريد إلكتروني موثّق'}
+                      ? 'حساب Google (موثّق)'
+                      : isEmailVerified
+                        ? 'بريد إلكتروني مؤكّد'
+                        : 'بريد إلكتروني غير مؤكّد بعد'}
                   </span>
                 </span>
+                {profile.providerId === 'password' && !isEmailVerified && onResendVerification && (
+                  <button
+                    type="button"
+                    disabled={verifyBusy}
+                    onClick={() => {
+                      setVerifyBusy(true);
+                      setVerifyFeedback(null);
+                      void onResendVerification()
+                        .then(() => {
+                          setVerifyFeedback({
+                            type: 'success',
+                            text: 'تم إرسال رابط التأكيد إلى بريدك الإلكتروني.',
+                          });
+                        })
+                        .catch((err) => {
+                          setVerifyFeedback({
+                            type: 'error',
+                            text: formatAuthErrorArabic(err instanceof Error ? err.message : 'error'),
+                          });
+                        })
+                        .finally(() => setVerifyBusy(false));
+                    }}
+                    className="text-[11px] font-bold text-[#174A7E] dark:text-blue-400 underline cursor-pointer disabled:opacity-60"
+                  >
+                    {verifyBusy ? 'جارٍ الإرسال...' : 'إرسال رابط التأكيد'}
+                  </button>
+                )}
               </div>
+              {verifyFeedback && (
+                <p
+                  role="status"
+                  className={`text-[11px] font-medium pt-1 ${
+                    verifyFeedback.type === 'success'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-red-700 dark:text-red-400'
+                  }`}
+                >
+                  {verifyFeedback.text}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1316,9 +1384,11 @@ export function AccountPortal({
                             <button
                               type="button"
                               onClick={() => {
+                                const initialStudentGrade = findGradeOption(link.studentGradeLevel).gradeLevel;
                                 setInspectedSubjectId(null);
                                 setInspectedGradeManual(false);
-                                setInspectedGradeLevel(ALGERIA_2AM_GRADE_LEVEL);
+                                setInspectedGradeLevel(initialStudentGrade);
+                                setInspectedSubjects(getDefaultSubjectsForGrade(initialStudentGrade));
                                 setInspectedStudent({
                                   uid: link.studentUid,
                                   name: link.studentName,
@@ -1336,6 +1406,36 @@ export function AccountPortal({
                               className="flex-1 sm:flex-initial min-h-[40px] px-4 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 hover:bg-red-50 dark:hover:bg-red-950/50 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer transition-colors"
                             >
                               إلغاء الربط
+                            </button>
+                          </div>
+                        )}
+
+                        {profile.role === 'student' && link.status === 'approved' && onStudentUnlink && (
+                          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setLinkActionBusy(true);
+                                setLinkFeedback(null);
+                                void onStudentUnlink(link)
+                                  .then(() => {
+                                    setLinkFeedback({
+                                      type: 'success',
+                                      text: 'تم فك الربط مع ولي الأمر بنجاح.',
+                                    });
+                                  })
+                                  .catch((err) => {
+                                    setLinkFeedback({
+                                      type: 'error',
+                                      text: err instanceof Error ? err.message : 'تعذّر فك الربط.',
+                                    });
+                                  })
+                                  .finally(() => setLinkActionBusy(false));
+                              }}
+                              disabled={linkActionBusy}
+                              className="min-h-[40px] px-4 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/70 hover:bg-red-50 dark:hover:bg-red-950/50 text-red-700 dark:text-red-300 text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60"
+                            >
+                              فك الربط
                             </button>
                           </div>
                         )}
@@ -1548,6 +1648,13 @@ export function AccountPortal({
               </button>
             </div>
 
+            <div
+              role="note"
+              className="mx-4 sm:mx-6 mt-4 rounded-xl bg-amber-50/75 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed"
+            >
+              تنبيه: حذف عنصر من هذا السجل يزيل السطر من قائمة التاريخ فقط، ولا يُسجّل الخروج من الأجهزة الأخرى تلقائياً. لحماية حسابك غيّر كلمة المرور من تبويب «أمان الدخول».
+            </div>
+
             {sessionsLoading ? (
               <div className="p-6 space-y-3" aria-busy="true">
                 <div className="h-12 bg-slate-100 dark:bg-slate-800 rounded-xl animate-pulse" />
@@ -1659,41 +1766,289 @@ export function AccountPortal({
         )}
 
         {activeTab === 'security' && (
-          <section
-            aria-labelledby="security-section-heading"
-            className="bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl p-5 sm:p-8 space-y-6"
-          >
-            <div className="flex items-start gap-4">
-              <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-800/60 flex items-center justify-center text-[#174A7E] dark:text-blue-400 shrink-0">
-                <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+          <div className="space-y-6">
+            <section
+              aria-labelledby="security-section-heading"
+              className="bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl p-5 sm:p-8 space-y-6"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-800/60 flex items-center justify-center text-[#174A7E] dark:text-blue-400 shrink-0">
+                  <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div className="space-y-1">
+                  <h2 id="security-section-heading" className="text-base font-bold text-[#0F172A] dark:text-white">
+                    أمان الحساب والخصوصية
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                    حسابك محمي بمصادقة حقيقية عبر Firebase Authentication وقواعد أمان في Cloud Firestore، وتخزين بصمة مشفّرة (SHA-256) لرموز الربط فقط، وموافقة صريحة من ولي الأمر قبل إتمام أي ربط.
+                  </p>
+                </div>
               </div>
-              <div className="space-y-1">
-                <h2 id="security-section-heading" className="text-base font-bold text-[#0F172A] dark:text-white">
-                  أمان الحساب والمصادقة الموثّقة
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
-                  حسابك محمي بمصادقة حقيقية عبر Firebase Authentication وقواعد أمان صارمة في Cloud Firestore مع إلزامية تأكيد البريد الإلكتروني، وتخزين بصمة مشفّرة (SHA-256) لرموز الربط فقط، وموافقة صريحة من ولي الأمر قبل إتمام أي ربط.
-                </p>
-              </div>
-            </div>
 
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-5 grid grid-cols-1 sm:grid-cols-3 gap-6 text-sm">
-              <div className="space-y-1">
-                <p className="text-xs text-slate-500 dark:text-slate-400">مزود الدخول الحالي</p>
-                <p className="font-mono text-sm font-medium text-[#0F172A] dark:text-slate-100" dir="ltr">
-                  {profile.providerId}
-                </p>
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-5 grid grid-cols-1 sm:grid-cols-3 gap-6 text-sm">
+                <div className="space-y-1">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">مزود الدخول الحالي</p>
+                  <p className="font-mono text-sm font-medium text-[#0F172A] dark:text-slate-100" dir="ltr">
+                    {profile.providerId}
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">حالة تأكيد البريد</p>
+                  <p className={`font-semibold ${profile.providerId === 'google.com' || isEmailVerified ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                    {profile.providerId === 'google.com' || isEmailVerified ? 'مؤكّد' : 'غير مؤكّد بعد'}
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">حماية رموز الربط</p>
+                  <p className="font-medium text-[#0F172A] dark:text-slate-100">بصمة SHA-256 فقط</p>
+                </div>
               </div>
-              <div className="space-y-1">
-                <p className="text-xs text-slate-500 dark:text-slate-400">نوع الحساب</p>
-                <p className="font-semibold text-[#174A7E] dark:text-blue-400">{roleLabel}</p>
-              </div>
-              <div className="space-y-1">
-                <p className="text-xs text-slate-500 dark:text-slate-400">حماية رموز الربط</p>
-                <p className="font-medium text-[#0F172A] dark:text-slate-100">بصمة SHA-256 فقط</p>
-              </div>
-            </div>
-          </section>
+            </section>
+
+            {profile.providerId === 'password' && onChangePassword && (
+              <section
+                aria-labelledby="change-password-heading"
+                className="bg-white dark:bg-[#0F172A] border border-slate-200/85 dark:border-slate-800 rounded-2xl p-5 sm:p-8 space-y-5"
+              >
+                <div className="space-y-1">
+                  <h2 id="change-password-heading" className="text-base font-bold text-[#0F172A] dark:text-white">
+                    تغيير كلمة المرور
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    أدخل كلمة المرور الحالية ثم كلمة المرور الجديدة (8 أحرف على الأقل).
+                  </p>
+                </div>
+
+                {passwordFeedback && (
+                  <p
+                    role={passwordFeedback.type === 'error' ? 'alert' : 'status'}
+                    className={`rounded-xl px-3.5 py-2.5 text-xs font-medium border ${
+                      passwordFeedback.type === 'success'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
+                    }`}
+                  >
+                    {passwordFeedback.text}
+                  </p>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setPasswordFeedback(null);
+                    if (newPassword.length < PROFILE_LIMITS.PASSWORD_MIN) {
+                      setPasswordFeedback({
+                        type: 'error',
+                        text: `يجب أن تتكون كلمة المرور الجديدة من ${PROFILE_LIMITS.PASSWORD_MIN} أحرف على الأقل.`,
+                      });
+                      return;
+                    }
+                    if (newPassword !== confirmNewPassword) {
+                      setPasswordFeedback({
+                        type: 'error',
+                        text: 'كلمتا المرور غير متطابقتين.',
+                      });
+                      return;
+                    }
+                    setPasswordBusy(true);
+                    void onChangePassword(currentPassword, newPassword)
+                      .then(() => {
+                        setCurrentPassword('');
+                        setNewPassword('');
+                        setConfirmNewPassword('');
+                        setPasswordFeedback({
+                          type: 'success',
+                          text: 'تم تحديث كلمة المرور بنجاح.',
+                        });
+                      })
+                      .catch((err) => {
+                        setPasswordFeedback({
+                          type: 'error',
+                          text: formatAuthErrorArabic(err instanceof Error ? err.message : 'error'),
+                        });
+                      })
+                      .finally(() => setPasswordBusy(false));
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end"
+                >
+                  <div className="space-y-1">
+                    <label htmlFor="sec-current-pw" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      كلمة المرور الحالية
+                    </label>
+                    <input
+                      id="sec-current-pw"
+                      type="password"
+                      dir="ltr"
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      required
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 text-sm text-[#0F172A] dark:text-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sec-new-pw" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      كلمة المرور الجديدة
+                    </label>
+                    <input
+                      id="sec-new-pw"
+                      type="password"
+                      dir="ltr"
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      required
+                      minLength={PROFILE_LIMITS.PASSWORD_MIN}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 text-sm text-[#0F172A] dark:text-white"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="sec-confirm-pw" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      تأكيد كلمة المرور الجديدة
+                    </label>
+                    <input
+                      id="sec-confirm-pw"
+                      type="password"
+                      dir="ltr"
+                      autoComplete="new-password"
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      required
+                      minLength={PROFILE_LIMITS.PASSWORD_MIN}
+                      className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/70 text-sm text-[#0F172A] dark:text-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <button
+                      type="submit"
+                      disabled={passwordBusy}
+                      className="min-h-[42px] px-5 py-2 rounded-xl bg-[#174A7E] hover:bg-[#103861] text-white text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      {passwordBusy ? 'جارٍ التحديث...' : 'حفظ كلمة المرور الجديدة'}
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+
+            {onDeleteAccount && (
+              <section
+                aria-labelledby="delete-account-heading"
+                className="bg-white dark:bg-[#0F172A] border border-red-200 dark:border-red-900/60 rounded-2xl p-5 sm:p-8 space-y-4"
+              >
+                <div className="space-y-1">
+                  <h2 id="delete-account-heading" className="text-base font-bold text-red-700 dark:text-red-400">
+                    حذف الحساب والبيانات الشخصية
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
+                    يؤدي هذا الإجراء إلى إعادة تأكيد هويتك ثم حذف حسابك، الملف الشخصي، سجل الجلسات، تقدم الدروس، الإشعارات، بيانات الإعداد (<bdi dir="ltr">meta</bdi>)، ورموز الربط النشطة بشكل نهائي، مع إخفاء هويتك من الروابط اللازمة لحساب العدادات لدى الطرف الآخر دون المساس ببياناته أو بالمحادثات القديمة المؤرشفة.
+                  </p>
+                </div>
+
+                {!deleteConfirmOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteConfirmOpen(true);
+                      setDeleteConfirmText('');
+                      setDeletePassword('');
+                      setDeleteError(null);
+                    }}
+                    className="min-h-[42px] px-5 py-2 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-xs sm:text-sm font-semibold hover:bg-red-100 dark:hover:bg-red-950/70 cursor-pointer"
+                  >
+                    حذف الحساب نهائياً
+                  </button>
+                ) : (
+                  <div className="rounded-xl bg-red-50/70 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 p-4 space-y-3 max-w-md">
+                    {profile.providerId === 'password' && (
+                      <div className="space-y-1">
+                        <label htmlFor="delete-password-input" className="block text-xs font-semibold text-red-900 dark:text-red-200">
+                          كلمة المرور الحالية (لإعادة تأكيد الهوية قبل حذف أي بيانات):
+                        </label>
+                        <input
+                          id="delete-password-input"
+                          type="password"
+                          autoComplete="current-password"
+                          value={deletePassword}
+                          onChange={(e) => setDeletePassword(e.target.value)}
+                          placeholder="••••••••"
+                          data-clarity-mask="true"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-sm text-[#0F172A] dark:text-white"
+                        />
+                      </div>
+                    )}
+                    <label htmlFor="delete-confirm-input" className="block text-xs font-semibold text-red-900 dark:text-red-200">
+                      للتأكيد، اكتب كلمة <span className="font-bold">حذف</span> ثم اضغط الزر أدناه:
+                    </label>
+                    <input
+                      id="delete-confirm-input"
+                      type="text"
+                      value={deleteConfirmText}
+                      onChange={(e) => setDeleteConfirmText(e.target.value)}
+                      placeholder="حذف"
+                      data-clarity-mask="true"
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 text-sm text-[#0F172A] dark:text-white"
+                    />
+                    {deleteError && (
+                      <p role="alert" className="text-xs text-red-700 dark:text-red-300">
+                        {deleteError}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={
+                          deleteBusy ||
+                          deleteConfirmText.trim() !== 'حذف' ||
+                          (profile.providerId === 'password' && deletePassword.trim().length === 0)
+                        }
+                        onClick={() => {
+                          setDeleteBusy(true);
+                          setDeleteError(null);
+                          void onDeleteAccount(
+                            profile.providerId === 'password' ? deletePassword : undefined,
+                          ).catch((err) => {
+                            const errCode =
+                              err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+                                ? err.code
+                                : err instanceof Error
+                                  ? err.message
+                                  : 'error';
+                            const friendly =
+                              errCode.startsWith('auth/')
+                                ? formatAuthErrorArabic(errCode)
+                                : err instanceof Error &&
+                                    err.message &&
+                                    !err.message.includes('Firebase:') &&
+                                    !err.message.trim().startsWith('{')
+                                  ? err.message
+                                  : 'تعذّر إكمال حذف الحساب بالكامل. لم يتم تجاهل الخطأ، يرجى المحاولة مجدداً.';
+                            setDeleteError(friendly);
+                            setDeleteBusy(false);
+                          });
+                        }}
+                        className="min-h-[40px] px-4 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {deleteBusy ? 'جارٍ الحذف...' : 'تأكيد حذف الحساب'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deleteBusy}
+                        onClick={() => {
+                          setDeleteConfirmOpen(false);
+                          setDeletePassword('');
+                          setDeleteError(null);
+                        }}
+                        className="min-h-[40px] px-4 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
         )}
       </main>
     </div>

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -13,11 +14,7 @@ import { Loader2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
 import { RoleOnboardingView } from './components/RoleOnboardingView';
-import { ParentWorkspace } from './components/parent/ParentWorkspace';
 import { LandingPage } from './components/public/LandingPage';
-import { PlanDetailPage } from './components/public/PlanDetailPage';
-import { PricingPage } from './components/public/PricingPage';
-import { StudentWorkspace } from './components/student/StudentWorkspace';
 import { auth, checkCurrentDomainAuthorizedForOAuth, googleProvider } from './firebase';
 import { useTheme } from './hooks/useTheme';
 import {
@@ -29,7 +26,9 @@ import {
 import {
   fetchParentStudentLinks,
   issueParentLinkCode,
+  reconcileStudentRevokedLinkCounts,
   saveStudentRoleOnly,
+  studentRevokeApprovedLink,
   submitStudentLinkWithCode,
   subscribeParentStudentLinks,
   syncStudentGradeLevelToLinks,
@@ -38,9 +37,12 @@ import {
   type ParentStudentLink,
 } from './services/linkService';
 import {
+  changePasswordForUser,
   deleteSignInSession,
+  deleteUserAccountAndData,
   fetchSignInSessions,
   recordPlanSelection,
+  resendVerificationEmailForUser,
   subscribeUserProfile,
   syncAuthenticatedUserAndSession,
   updateUserGradeLevel,
@@ -65,15 +67,40 @@ import {
   type PlanId,
 } from './utils/subscriptionPlans';
 
+const ParentWorkspace = lazy(() =>
+  import('./components/parent/ParentWorkspace').then((m) => ({ default: m.ParentWorkspace })),
+);
+const StudentWorkspace = lazy(() =>
+  import('./components/student/StudentWorkspace').then((m) => ({ default: m.StudentWorkspace })),
+);
+const PricingPage = lazy(() =>
+  import('./components/public/PricingPage').then((m) => ({ default: m.PricingPage })),
+);
+const PlanDetailPage = lazy(() =>
+  import('./components/public/PlanDetailPage').then((m) => ({ default: m.PlanDetailPage })),
+);
+const PrivacyPage = lazy(() =>
+  import('./components/public/LegalPages').then((m) => ({ default: m.PrivacyPage })),
+);
+const TermsPage = lazy(() =>
+  import('./components/public/LegalPages').then((m) => ({ default: m.TermsPage })),
+);
+const NotFoundPage = lazy(() =>
+  import('./components/public/LegalPages').then((m) => ({ default: m.NotFoundPage })),
+);
+
 type AppRoute =
   | 'landing'
   | 'pricing'
   | 'pricing-free'
   | 'pricing-pro'
   | 'pricing-premium'
+  | 'privacy'
+  | 'terms'
   | 'login'
   | 'signup'
-  | 'app';
+  | 'app'
+  | 'not-found';
 
 function planToRoute(planId: PlanId): AppRoute {
   switch (planId) {
@@ -95,13 +122,16 @@ function routeToPlan(route: AppRoute): PlanId | null {
 
 function pathToRoute(pathname: string): AppRoute {
   const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (normalized === '/' || normalized === '/index.html') return 'landing';
   const planFromPath = resolvePricingPlanFromPath(normalized);
   if (planFromPath) return planToRoute(planFromPath);
   if (normalized === '/pricing') return 'pricing';
+  if (normalized === '/privacy') return 'privacy';
+  if (normalized === '/terms') return 'terms';
   if (normalized === '/login') return 'login';
   if (normalized === '/signup') return 'signup';
   if (normalized === '/app') return 'app';
-  return 'landing';
+  return 'not-found';
 }
 
 function routeToPath(route: AppRoute): string {
@@ -114,12 +144,18 @@ function routeToPath(route: AppRoute): string {
       return '/pricing/pro';
     case 'pricing-premium':
       return '/pricing/premium';
+    case 'privacy':
+      return '/privacy';
+    case 'terms':
+      return '/terms';
     case 'login':
       return '/login';
     case 'signup':
       return '/signup';
     case 'app':
       return '/app';
+    case 'not-found':
+      return typeof window !== 'undefined' ? window.location.pathname : '/404';
     default:
       return '/';
   }
@@ -131,6 +167,25 @@ function isPricingRoute(route: AppRoute): boolean {
     route === 'pricing-free' ||
     route === 'pricing-pro' ||
     route === 'pricing-premium'
+  );
+}
+
+function isExplicitPublicRoute(route: AppRoute): boolean {
+  return (
+    route === 'landing' ||
+    isPricingRoute(route) ||
+    route === 'privacy' ||
+    route === 'terms' ||
+    route === 'not-found'
+  );
+}
+
+function RouteFallback() {
+  return (
+    <main className="min-h-screen bg-[#F4F7FB] dark:bg-[#0B1320] flex flex-col items-center justify-center gap-4 p-6">
+      <Loader2 className="w-7 h-7 animate-spin text-[#174A7E] dark:text-[#60A5FA]" aria-hidden="true" />
+      <p className="text-sm font-medium text-slate-600 dark:text-slate-300">جارٍ تحميل الصفحة...</p>
+    </main>
   );
 }
 
@@ -179,14 +234,16 @@ function AppShell() {
   const pendingFreshLoginRef = useRef(false);
   const signingUpWithProfileUpdateRef = useRef(false);
   const pendingNewSignUpPlanRef = useRef(false);
-  const explicitPublicRouteRef = useRef(isPricingRoute(route));
+  const explicitPublicRouteRef = useRef(
+    route === 'privacy' || route === 'terms' || route === 'not-found' || isPricingRoute(route),
+  );
   const linksRetryAttemptRef = useRef(0);
   const gradeSelfHealKeyRef = useRef('');
 
   const navigateTo = useCallback((nextRoute: AppRoute, replace = false) => {
-    explicitPublicRouteRef.current = nextRoute === 'landing' || isPricingRoute(nextRoute);
+    explicitPublicRouteRef.current = isExplicitPublicRoute(nextRoute);
     setRoute(nextRoute);
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && nextRoute !== 'not-found') {
       const nextPath = routeToPath(nextRoute);
       if (window.location.pathname !== nextPath) {
         if (replace) {
@@ -203,7 +260,7 @@ function AppShell() {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
       const next = pathToRoute(window.location.pathname);
-      explicitPublicRouteRef.current = next === 'landing' || isPricingRoute(next);
+      explicitPublicRouteRef.current = isExplicitPublicRoute(next);
       setRoute(next);
     };
     window.addEventListener('popstate', handlePopState);
@@ -460,6 +517,18 @@ function AppShell() {
     void syncStudentGradeLevelToLinks(profile.uid, studentGrade);
   }, [profile?.uid, profile?.role, profile?.gradeLevel, links]);
 
+  useEffect(() => {
+    if (!profile?.uid || profile.role !== 'parent' || links.length === 0) return;
+    const hasPendingDecrement = links.some(
+      (link) =>
+        link.parentUid === profile.uid &&
+        link.status === 'revoked' &&
+        link.approvedCountDecremented === false,
+    );
+    if (!hasPendingDecrement) return;
+    void reconcileStudentRevokedLinkCounts(profile.uid, links);
+  }, [profile?.uid, profile?.role, links]);
+
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     setAuthInfo(null);
@@ -517,6 +586,7 @@ function AppShell() {
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, password);
       await updateProfile(cred.user, { displayName });
+      void sendEmailVerification(cred.user).catch(() => {});
       await cred.user.reload();
       signingUpWithProfileUpdateRef.current = false;
       pendingFreshLoginRef.current = false;
@@ -765,6 +835,65 @@ function AppShell() {
     setSessions((prev) => prev.filter((item) => item.sessionId !== sessionId));
   };
 
+  const handleStudentUnlink = async (link: ParentStudentLink) => {
+    await studentRevokeApprovedLink(link);
+    setLinks((prev) =>
+      prev.map((item) =>
+        item.linkId === link.linkId
+          ? {
+              ...item,
+              status: 'revoked',
+              approvedCountDecremented: false,
+              updatedAtMs: Date.now(),
+            }
+          : item,
+      ),
+    );
+  };
+
+  const handleResendVerification = async () => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      throw new Error('انتهت صلاحية الجلسة. أعد تسجيل الدخول ثم حاول مرة أخرى.');
+    }
+    await resendVerificationEmailForUser(currentUser);
+  };
+
+  const handleChangePassword = async (currentPassword: string, newPassword: string) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      throw new Error('انتهت صلاحية الجلسة. أعد تسجيل الدخول ثم حاول مرة أخرى.');
+    }
+    await changePasswordForUser({
+      user: currentUser,
+      currentPassword,
+      newPassword,
+    });
+  };
+
+  const handleDeleteAccount = async (currentPassword?: string) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      throw new Error('انتهت صلاحية الجلسة. أعد تسجيل الدخول ثم حاول مرة أخرى.');
+    }
+    await deleteUserAccountAndData({
+      user: currentUser,
+      profile,
+      currentPassword,
+    });
+    setProfile(null);
+    setOnboardingCompleted(false);
+    setGeneratedCode(null);
+    setSubmittedLink(null);
+    setSessions([]);
+    setLinks([]);
+    setNotifications([]);
+    setAuthError(null);
+    setAuthInfo(null);
+    setOnboardingError(null);
+    navigateTo('landing', true);
+  };
+
   const handleMarkNotificationRead = async (notificationId: string) => {
     if (!profile) return;
     setNotifications((prev) =>
@@ -791,34 +920,86 @@ function AppShell() {
   }
 
   if (!profile) {
+    if (route === 'privacy') {
+      return (
+        <Suspense fallback={<RouteFallback />}>
+          <PrivacyPage
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            isAuthenticated={false}
+            onNavigateLanding={() => navigateTo('landing')}
+            onNavigateLogin={() => navigateTo('login')}
+            onNavigatePrivacy={() => navigateTo('privacy')}
+            onNavigateTerms={() => navigateTo('terms')}
+          />
+        </Suspense>
+      );
+    }
+
+    if (route === 'terms') {
+      return (
+        <Suspense fallback={<RouteFallback />}>
+          <TermsPage
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            isAuthenticated={false}
+            onNavigateLanding={() => navigateTo('landing')}
+            onNavigateLogin={() => navigateTo('login')}
+            onNavigatePrivacy={() => navigateTo('privacy')}
+            onNavigateTerms={() => navigateTo('terms')}
+          />
+        </Suspense>
+      );
+    }
+
+    if (route === 'not-found') {
+      return (
+        <Suspense fallback={<RouteFallback />}>
+          <NotFoundPage
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            isAuthenticated={false}
+            onNavigateLanding={() => navigateTo('landing')}
+            onNavigateLogin={() => navigateTo('login')}
+            onNavigatePrivacy={() => navigateTo('privacy')}
+            onNavigateTerms={() => navigateTo('terms')}
+          />
+        </Suspense>
+      );
+    }
+
     const publicDetailPlanId = routeToPlan(route);
     if (publicDetailPlanId) {
       return (
-        <PlanDetailPage
-          planId={publicDetailPlanId}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isAuthenticated={false}
-          onSelectPlan={handlePublicSelectPlan}
-          onNavigateLanding={() => navigateTo('landing')}
-          onNavigatePricing={() => navigateTo('pricing')}
-          onNavigatePlan={(target) => navigateTo(planToRoute(target))}
-          onNavigateLogin={() => navigateTo('login')}
-        />
+        <Suspense fallback={<RouteFallback />}>
+          <PlanDetailPage
+            planId={publicDetailPlanId}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            isAuthenticated={false}
+            onSelectPlan={handlePublicSelectPlan}
+            onNavigateLanding={() => navigateTo('landing')}
+            onNavigatePricing={() => navigateTo('pricing')}
+            onNavigatePlan={(target) => navigateTo(planToRoute(target))}
+            onNavigateLogin={() => navigateTo('login')}
+          />
+        </Suspense>
       );
     }
 
     if (route === 'pricing') {
       return (
-        <PricingPage
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isAuthenticated={false}
-          onSelectPlan={handlePublicSelectPlan}
-          onOpenPlanDetail={(target) => navigateTo(planToRoute(target))}
-          onNavigateLanding={() => navigateTo('landing')}
-          onNavigateLogin={() => navigateTo('login')}
-        />
+        <Suspense fallback={<RouteFallback />}>
+          <PricingPage
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            isAuthenticated={false}
+            onSelectPlan={handlePublicSelectPlan}
+            onOpenPlanDetail={(target) => navigateTo(planToRoute(target))}
+            onNavigateLanding={() => navigateTo('landing')}
+            onNavigateLogin={() => navigateTo('login')}
+          />
+        </Suspense>
       );
     }
 
@@ -831,6 +1012,8 @@ function AppShell() {
           selectedPlan={selectedPlan}
           onOpenLanding={() => navigateTo('landing')}
           onOpenPricing={() => navigateTo('pricing')}
+          onOpenPrivacy={() => navigateTo('privacy')}
+          onOpenTerms={() => navigateTo('terms')}
           onGoogleSignIn={handleGoogleSignIn}
           onEmailSignIn={handleEmailSignIn}
           onEmailSignUp={handleEmailSignUp}
@@ -854,42 +1037,99 @@ function AppShell() {
         isAuthenticated={false}
         onNavigatePricing={() => navigateTo('pricing')}
         onNavigateLogin={() => navigateTo('login')}
+        onNavigatePrivacy={() => navigateTo('privacy')}
+        onNavigateTerms={() => navigateTo('terms')}
       />
+    );
+  }
+
+  if (route === 'privacy') {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <PrivacyPage
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          isAuthenticated={true}
+          onNavigateLanding={() => navigateTo('landing')}
+          onNavigateLogin={() => navigateTo('app')}
+          onNavigateDashboard={() => navigateTo('app')}
+          onNavigatePrivacy={() => navigateTo('privacy')}
+          onNavigateTerms={() => navigateTo('terms')}
+        />
+      </Suspense>
+    );
+  }
+
+  if (route === 'terms') {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <TermsPage
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          isAuthenticated={true}
+          onNavigateLanding={() => navigateTo('landing')}
+          onNavigateLogin={() => navigateTo('app')}
+          onNavigateDashboard={() => navigateTo('app')}
+          onNavigatePrivacy={() => navigateTo('privacy')}
+          onNavigateTerms={() => navigateTo('terms')}
+        />
+      </Suspense>
+    );
+  }
+
+  if (route === 'not-found') {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <NotFoundPage
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          isAuthenticated={true}
+          onNavigateLanding={() => navigateTo('landing')}
+          onNavigateLogin={() => navigateTo('app')}
+          onNavigateDashboard={() => navigateTo('app')}
+          onNavigatePrivacy={() => navigateTo('privacy')}
+          onNavigateTerms={() => navigateTo('terms')}
+        />
+      </Suspense>
     );
   }
 
   const authDetailPlanId = routeToPlan(route);
   if (authDetailPlanId) {
     return (
-      <PlanDetailPage
-        planId={authDetailPlanId}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        isAuthenticated={true}
-        currentProfile={profile}
-        onSelectPlan={handleAuthenticatedSelectPlan}
-        onNavigateLanding={() => navigateTo('landing')}
-        onNavigatePricing={() => navigateTo('pricing')}
-        onNavigatePlan={(target) => navigateTo(planToRoute(target))}
-        onNavigateLogin={() => navigateTo('app')}
-        onNavigateDashboard={() => navigateTo('app')}
-      />
+      <Suspense fallback={<RouteFallback />}>
+        <PlanDetailPage
+          planId={authDetailPlanId}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          isAuthenticated={true}
+          currentProfile={profile}
+          onSelectPlan={handleAuthenticatedSelectPlan}
+          onNavigateLanding={() => navigateTo('landing')}
+          onNavigatePricing={() => navigateTo('pricing')}
+          onNavigatePlan={(target) => navigateTo(planToRoute(target))}
+          onNavigateLogin={() => navigateTo('app')}
+          onNavigateDashboard={() => navigateTo('app')}
+        />
+      </Suspense>
     );
   }
 
   if (route === 'pricing') {
     return (
-      <PricingPage
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        isAuthenticated={true}
-        currentProfile={profile}
-        onSelectPlan={handleAuthenticatedSelectPlan}
-        onOpenPlanDetail={(target) => navigateTo(planToRoute(target))}
-        onNavigateLanding={() => navigateTo('landing')}
-        onNavigateLogin={() => navigateTo('app')}
-        onNavigateDashboard={() => navigateTo('app')}
-      />
+      <Suspense fallback={<RouteFallback />}>
+        <PricingPage
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          isAuthenticated={true}
+          currentProfile={profile}
+          onSelectPlan={handleAuthenticatedSelectPlan}
+          onOpenPlanDetail={(target) => navigateTo(planToRoute(target))}
+          onNavigateLanding={() => navigateTo('landing')}
+          onNavigateLogin={() => navigateTo('app')}
+          onNavigateDashboard={() => navigateTo('app')}
+        />
+      </Suspense>
     );
   }
 
@@ -902,6 +1142,8 @@ function AppShell() {
         onNavigatePricing={() => navigateTo('pricing')}
         onNavigateLogin={() => navigateTo('app')}
         onNavigateDashboard={() => navigateTo('app')}
+        onNavigatePrivacy={() => navigateTo('privacy')}
+        onNavigateTerms={() => navigateTo('terms')}
       />
     );
   }
@@ -931,7 +1173,44 @@ function AppShell() {
 
   if (profile.role === 'student') {
     return (
-      <StudentWorkspace
+      <Suspense fallback={<RouteFallback />}>
+        <StudentWorkspace
+          profile={profile}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          sessions={sessions}
+          sessionsLoading={sessionsLoading}
+          sessionsError={sessionsError}
+          links={links}
+          linksLoading={linksLoading}
+          linksError={linksError}
+          notifications={notifications}
+          onMarkNotificationRead={(id) => void handleMarkNotificationRead(id)}
+          onMarkAllNotificationsRead={() => void handleMarkAllNotificationsRead()}
+          activeGeneratedCode={generatedCode}
+          onGenerateNewParentCode={handleGenerateNewParentCode}
+          onSubmitStudentCode={handleSubmitStudentCodeInPortal}
+          onUpdateLinkStatus={handleUpdateLinkStatus}
+          onRefreshLinks={() => loadLinks(profile.uid, profile.role)}
+          onSavePreferences={handleSavePreferences}
+          onUpdateGradeLevel={handleUpdateGradeLevel}
+          onDeleteSession={handleDeleteSession}
+          onRefreshSessions={() => loadSessions(profile.uid)}
+          onStudentUnlink={handleStudentUnlink}
+          onResendVerification={handleResendVerification}
+          onChangePassword={handleChangePassword}
+          onDeleteAccount={handleDeleteAccount}
+          onSignOut={handleSignOut}
+          onOpenPricing={() => navigateTo('pricing')}
+          onOpenLanding={() => navigateTo('landing')}
+        />
+      </Suspense>
+    );
+  }
+
+  return (
+    <Suspense fallback={<RouteFallback />}>
+      <ParentWorkspace
         profile={profile}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -950,42 +1229,16 @@ function AppShell() {
         onUpdateLinkStatus={handleUpdateLinkStatus}
         onRefreshLinks={() => loadLinks(profile.uid, profile.role)}
         onSavePreferences={handleSavePreferences}
-        onUpdateGradeLevel={handleUpdateGradeLevel}
         onDeleteSession={handleDeleteSession}
         onRefreshSessions={() => loadSessions(profile.uid)}
+        onResendVerification={handleResendVerification}
+        onChangePassword={handleChangePassword}
+        onDeleteAccount={handleDeleteAccount}
         onSignOut={handleSignOut}
         onOpenPricing={() => navigateTo('pricing')}
         onOpenLanding={() => navigateTo('landing')}
       />
-    );
-  }
-
-  return (
-    <ParentWorkspace
-      profile={profile}
-      theme={theme}
-      onToggleTheme={toggleTheme}
-      sessions={sessions}
-      sessionsLoading={sessionsLoading}
-      sessionsError={sessionsError}
-      links={links}
-      linksLoading={linksLoading}
-      linksError={linksError}
-      notifications={notifications}
-      onMarkNotificationRead={(id) => void handleMarkNotificationRead(id)}
-      onMarkAllNotificationsRead={() => void handleMarkAllNotificationsRead()}
-      activeGeneratedCode={generatedCode}
-      onGenerateNewParentCode={handleGenerateNewParentCode}
-      onSubmitStudentCode={handleSubmitStudentCodeInPortal}
-      onUpdateLinkStatus={handleUpdateLinkStatus}
-      onRefreshLinks={() => loadLinks(profile.uid, profile.role)}
-      onSavePreferences={handleSavePreferences}
-      onDeleteSession={handleDeleteSession}
-      onRefreshSessions={() => loadSessions(profile.uid)}
-      onSignOut={handleSignOut}
-      onOpenPricing={() => navigateTo('pricing')}
-      onOpenLanding={() => navigateTo('landing')}
-    />
+    </Suspense>
   );
 }
 
